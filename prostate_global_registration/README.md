@@ -21,9 +21,7 @@ with adapted PCA initialization and the original rigid ICP routines.
 | Distances | Millimetres under the MuReg 0.8-mm voxel-spacing convention | Physical millimetres with validated image geometry |
 | Guide | [MuReg](docs/MUREG.md) | [TCIA](docs/TCIA.md) |
 
-Do not swap these workflows' transforms or preprocessing assumptions. MONAI
-itself is not required to produce the outputs; install it in your downstream
-training environment if needed.
+
 
 ## Datasets
 
@@ -33,7 +31,7 @@ training environment if needed.
 | TCIA Prostate-MRI-US-Biopsy | [TCIA collection page](https://www.cancerimagingarchive.net/collection/prostate-mri-us-biopsy/) |
 
 Download the data from the linked sources and follow the corresponding input
-format guide below. This repository provides registration code, not the datasets.
+format guide below.
 
 ## Installation
 
