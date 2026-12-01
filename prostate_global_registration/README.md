@@ -151,11 +151,7 @@ python -m pip wheel . --no-deps --wheel-dir dist
 The TCIA defaults were selected on 83 validation patients / 124 MR-to-US pairs
 from 480 configurations, using a 128-cubed, 0.8-mm grid. The selected profile has
 PCA gain0.1, smoothing0, mesh reduction0.1, 10000 samples and 150 ICP iterations.
-Validation patient-equal Target TRE is7.120mm and gland Dice is0.829. This is
-validation-based selection, not a new held-out test result. The 30-degree angle
-threshold is a review flag; all completed pairs contribute to these metrics.
-See [TCIA selection details](docs/tcia/EXPERIMENTS.md) and
-[release validation](docs/INTEGRATION_VALIDATION.md).
+Validation patient-equal Target TRE is7.120mm and gland Dice is0.829. 
 
 ## Parameter sensitivity figures
 
