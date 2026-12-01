@@ -73,16 +73,6 @@ mureg-rigid-verify --data-root /path/to/mureg --out-dir /path/to/new_output --su
 mureg-rigid-metrics --out-dir /path/to/new_output --subset test
 ```
 
-Request only splits present in your input. Output must be new or empty. Use
-`us_images` as fixed and the already initialized `mr_images` as moving for the
-next registration stage. A JSON fitting profile is in [configs/best.json](configs/best.json). Its numeric
-defaults were selected for the historical US-to-MR direction and have not been
-reoptimized for MR-to-US; previous accuracy results do not validate this direction.
-For a pair of standalone binary masks:
-
-```bash
-mureg-rigid-masks --moving-mask mr_mask.nii.gz --fixed-mask us_mask.nii.gz --out-transform mr_to_us.json
-```
 
 Full options, input/output layout, coordinate conventions and provenance:
 [MuReg guide](docs/MUREG.md).
