@@ -112,8 +112,7 @@ and reports failures in `summary.json`.
 
 Use `tcia-rigid pair --help` for one pair, `prepare --help` for original TCIA
 DICOM/STL conversion, and `split --help` to generate patient-disjoint splits.
-Original raw conversion requires the `dicom` extra. Preserve an existing split
-manifest when reproducing an experiment instead of creating a new random split.
+
 
 See the [TCIA guide](docs/TCIA.md), [CSV schema](docs/tcia/DATA_FORMAT.md),
 [raw conversion](docs/tcia/RAW_TCIA.md), [physical geometry](docs/tcia/GEOMETRY.md)
