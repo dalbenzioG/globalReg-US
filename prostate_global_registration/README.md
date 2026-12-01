@@ -1,13 +1,7 @@
 # Rigid initialization for prostate: MuReg and TCIA
 
-This self-contained project lives in prostate_global_registration/ within
-Initial_Registration. Run its installation and development commands from this
-folder, using a dedicated virtual environment alongside the kidney workflow.
-Source snapshot: Msx00/rigid_initialization_monai at 0d6502759e3c4d85bf1dff45027edefacc89664d.
-
 One repository for two prostate **MR-to-US** rigid registration workflows.
-**MR is moving; US is fixed in both workflows.** Each workflow
-keeps its own input format, geometry, parameters and evaluation definitions.
+**MR is moving; US is fixed in both workflows.** 
 Both use mesh-based registration built on
 [dalbenzioG/Initial_Registration](https://github.com/dalbenzioG/Initial_Registration),
 with adapted PCA initialization and the original rigid ICP routines.
