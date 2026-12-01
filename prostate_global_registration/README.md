@@ -132,11 +132,6 @@ CLI flags override each workflow's own JSON configuration:
 - TCIA: `--config configs/tcia.json`; use `--rotation-warning-degrees` for its
   review flag. Do not pass a MuReg profile to TCIA or vice versa.
 
-The workflows' metrics also differ. MuReg pools saved label-centroid distances;
-TCIA Target TRE averages Targets within pairs, pairs within patients, then
-patients. Do not compare those reported TRE values as if they used one definition.
-The MuReg development history and test-data-use disclosure remain documented in
-[its method guide](docs/METHOD.md).
 
 ## Development
 
@@ -170,9 +165,7 @@ are not a new MR-to-US accuracy evaluation. See [method provenance](docs/METHOD.
 
 [Download the vector PDF](docs/figures/TCIA_validation_parameter_sensitivity.pdf).
 The curves summarise 480 configurations on 83 validation patients / 124 MR-to-US
-pairs, with smoothing0 and a128-cubed grid at0.8mm. Values are means across
-configurations sharing each parameter value, rather than the selected
-configuration's individual scores. See [TCIA selection details](docs/tcia/EXPERIMENTS.md).
+pairs, with smoothing0 and a128-cubed grid at 0.8mm. 
 
 ## Attribution and License
 
