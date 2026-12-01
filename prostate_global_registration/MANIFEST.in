@@ -1,0 +1,5 @@
+include LICENSE NOTICE UPSTREAM.json UPSTREAM-TCIA.json TCIA-INTEGRATION.json requirements-tested.txt requirements-tcia-tested.txt
+recursive-include configs *.json
+recursive-include docs *.md *.json
+recursive-include tests *.py
+recursive-include examples *.py

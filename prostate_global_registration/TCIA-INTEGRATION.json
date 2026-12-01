@@ -1,0 +1,30 @@
+{
+  "source_version": "0.3.0",
+  "source_package": "tcia_prostate_rigid",
+  "integrated_python_sha256": {
+    "tcia_prostate_rigid/batch.py": "902359f0899b9efe5ce61e50820ccd252805f8e755ef8b0340505754c3ed51f1",
+    "tcia_prostate_rigid/cli.py": "824bb67aebe5e21cde4a8f6ef5618d3d9506e798108bc2a2164d74b3d00e011f",
+    "tcia_prostate_rigid/config.py": "2b46f75f135cd8bd7a829b43d0d5c0328ac2e354d8fbfc1a50b8162081a30632",
+    "tcia_prostate_rigid/demo.py": "64f1a1524c3d0f6d9b7ed56f623806d02d638fbda5e0204a798c335ef99db21e",
+    "tcia_prostate_rigid/engine.py": "0e8104846f7c4b5d60d864f0c294208df1344363957171f1773e2099c1e9f461",
+    "tcia_prostate_rigid/geometry.py": "2369364f297d29585d57e1128ca1008cdd798468b17a1e3b54aae336ce571a17",
+    "tcia_prostate_rigid/metrics.py": "f4c8dd10425284092d9b4cb6256152f39bbd3e7af6f2e4df4ff2600a022ea584",
+    "tcia_prostate_rigid/monai_export.py": "7eb53db02fd49d290ff863237158b2f4b88d830f4a2c5d24c077086015e0c017",
+    "tcia_prostate_rigid/pipeline.py": "a8e77971df9efa3325cafc84217ae380bf5da75da138b067201d30f741024ed5",
+    "tcia_prostate_rigid/prepare.py": "cfb63356e162c8a9607dc1f14322408646daf7cb16d148517b8f1d502674bee2",
+    "tcia_prostate_rigid/raw.py": "3684ee87462627dafce8ad981e8e601a58bacabf6f6cd7c34d20111ccd331d93",
+    "tcia_prostate_rigid/verification.py": "239f3164cae8f2b9b180e2eb8c042e690082e95459b66f3d503bd240828bd73b",
+    "tcia_prostate_rigid/_conversion.py": "040bbdcf2d505fd9c6c28c02fe2b56d08f7c6aaf53de4e093a461f3121d6f535",
+    "tcia_prostate_rigid/__init__.py": "bc7dc15646ef4cb15a25b5201ed3fa37cb632beadc15f44224c78cc7dc9de7f7",
+    "tcia_prostate_rigid/__main__.py": "23bb93dfa82b94036fce266f0a5b99f353ebebb2bb71dd25eb3379875a9fc557",
+    "tcia_prostate_rigid/_vendor/__init__.py": "7f994cb2025d6292c85c3f9bac9c66a421c4d662d128db7c030f36b496365a64",
+    "tcia_prostate_rigid/_vendor/pca_icp/icp.py": "63abb8dedec696f9a4c96cab86b075438fd7ee38d938757de13fb55364860cf3",
+    "tcia_prostate_rigid/_vendor/pca_icp/io_vtk.py": "795e44b43f9e6494f6d8c3128aee23151b0ba59305e8eedfb97e510890a4d35e",
+    "tcia_prostate_rigid/_vendor/pca_icp/pca_init.py": "06757576690e5439730af4d015e4e2eaf2a6551258beb6ac85d5b6b7e67cd181",
+    "tcia_prostate_rigid/_vendor/pca_icp/preprocess.py": "cb2e25672e85cf873349c88a4fd1a3d7404cbb6e694674a02109dea05bed706a",
+    "tcia_prostate_rigid/_vendor/pca_icp/transforms.py": "244cc70973efd88daf5dd4389ad7f316038fcd6687292d3d9775d12958c6a222",
+    "tcia_prostate_rigid/_vendor/pca_icp/types.py": "c1c2d8b5163977422aa6900c08502a4207e8bc14af6b2500b9753755f698cd56",
+    "tcia_prostate_rigid/_vendor/pca_icp/__init__.py": "79daf085a795152abdd2dc8f73fe394e932392990db0861667166db46321ab15"
+  },
+  "local_changes": "Direct native-image CLI as default; descriptive image/gland/optional Target argument aliases. Registration fitting and geometry are unchanged."
+}

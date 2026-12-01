@@ -1,0 +1,3 @@
+* text=auto
+src/pca_icp/*.py -text
+src/tcia_prostate_rigid/** -text
