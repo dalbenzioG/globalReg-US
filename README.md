@@ -1,10 +1,12 @@
 # Initial Registration Repository
 
-This repository contains three registration workflows:
+This repository contains four registration workflows:
 
 - `affine`: SimpleITK-based SDM + affine registration for CT/US kidney data (TRUSTED-style layout).
 - `pca_icp`: VTK PCA + ICP registration for paired CT/US segmentations.
 - `landmark_registration`: Landmark-based registration from MNI `.tag` files using a JSON manifest (default MRI -> US).
+
+- `prostate_global_registration`: MuReg and TCIA prostate **MR-to-US** rigid initialization. See [the prostate guide](prostate_global_registration/README.md).
 
 ## Choose A Mode
 
@@ -13,6 +15,7 @@ Use this quick guide:
 - You have CT/US images + masks and want SDM-driven affine registration: use `affine`.
 - You have paired CT/US kidney masks and want PCA+ICP rigid/similarity/affine options: use `pca_icp`.
 - You have landmark pairs in MNI `.tag` and want transform + TRE/LC2 reports: use `landmark_registration`.
+- You have prostate MR/US images and gland masks: use `prostate_global_registration`.
 
 ```mermaid
 flowchart TD
@@ -20,15 +23,17 @@ flowchart TD
     modeChoice --> affineMode[AffineMode]
     modeChoice --> pcaMode[PCAICPMode]
     modeChoice --> landmarkMode[LandmarkMode]
+    modeChoice --> prostateMode[ProstateGlobalRegistration]
     affineMode --> affineDocs[affine/REGISTRATION_README.md]
     pcaMode --> pcaDocs[pca_icp/REGISTRATION_README.md]
     landmarkMode --> landmarkDocs[landmark_registration/REGISTRATION_README.md]
+    prostateMode --> prostateDocs[prostate_global_registration/README.md]
 ```
 
 ## Prerequisites
 
 - Python 3.10+ recommended.
-- Run commands from repository root: `C:/Users/Gabriella/Documents/Initial_Registration`.
+- For the original three workflows, run commands from repository root: `C:/Users/Gabriella/Documents/Initial_Registration`.
 - Install mode-specific dependencies in your environment:
   - `affine`: SimpleITK, tqdm
   - `pca_icp`: vtk, nibabel, numpy, scipy
@@ -92,6 +97,17 @@ Manifest shape:
   ]
 }
 ```
+
+### 4) Prostate Global Registration (MuReg and TCIA)
+
+Run this self-contained project's commands from its own folder:
+
+    cd prostate_global_registration
+    python -m pip install ".[tcia,dicom]"
+    python -m unittest discover -s tests -v
+
+See the [prostate README](prostate_global_registration/README.md) for data
+formats, transform conventions, CLI examples and provenance.
 
 ## Data Layout Expectations
 

@@ -1,0 +1,13 @@
+{
+  "source_repository": "https://github.com/Msx00/rigid_initialization_monai",
+  "source_commit": "0d6502759e3c4d85bf1dff45027edefacc89664d",
+  "destination_directory": "prostate_global_registration",
+  "integration_date": "2026-12-01",
+  "integration_changes": [
+    "Adapted README installation paths.",
+    "Moved CI to repository root with subdirectory working-directory and path filters.",
+    "Adapted publishing guide for this integration."
+  ],
+  "source_code_and_tests": "Copied without algorithm changes.",
+  "datasets_included": false
+}

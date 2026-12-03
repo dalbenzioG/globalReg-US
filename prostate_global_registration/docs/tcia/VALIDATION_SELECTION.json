@@ -1,0 +1,48 @@
+{
+  "source": "combined_480_configs.csv",
+  "configurations": 480,
+  "validation_patients": 83,
+  "validation_pairs": 124,
+  "selection_objective": "Minimum patient-equal Target TRE across all completed validation pairs; no angle-based exclusion",
+  "selected_row": {
+    "config_id": "pca0.1_smooth0_reduce0.1_points10000_iter150",
+    "pca_rotation_gain": "0.1",
+    "smoothing": "0",
+    "decimation_reduction": "0.1",
+    "landmarks": "10000",
+    "iterations": "150",
+    "angle_limit_degrees": "30",
+    "expected_pairs": "124",
+    "finished_pairs": "124",
+    "successful_pairs": "124",
+    "failed_pairs": "0",
+    "complete": "True",
+    "accepted_pairs": "34",
+    "accepted_fraction_of_expected": "0.27419354838709675",
+    "valid_target_pairs": "123",
+    "targets": "164",
+    "patient_mean_tre_all_mm": "7.120285899064844",
+    "patient_mean_tre_accepted_mm": "8.152440942513637",
+    "target_mean_tre_all_mm": "6.82773860568124",
+    "target_median_tre_all_mm": "5.1919207011531965",
+    "mean_dice_all": "0.8293020798596642",
+    "mean_asd_all_mm": "2.2556167504172517",
+    "mean_hd95_all_mm": "5.884068915499377",
+    "us_bbox_outside_count": "0",
+    "mr_bbox_outside_count": "4"
+  },
+  "grid": {
+    "size": [
+      128,
+      128,
+      128
+    ],
+    "spacing_mm": [
+      0.8,
+      0.8,
+      0.8
+    ]
+  },
+  "split_ratio": "Not asserted: supplied description and historical patient counts disagree",
+  "new_held_out_test_evaluation": false
+}
