@@ -10,6 +10,18 @@ For each case writes, in --out-dir:
   {case}_maskCT_in_US.nii.gz      CT mask resampled on the US grid (unless --no-resample)
 and summary.csv with one row per case.
 
+Probe-direction prior (--prior), used only to choose between poses that fit the shape equally well:
+  rule           fixed anatomical rule from the parameters file (probe on the kidney's flank)
+  self           learned from this dataset without landmarks: the probe directions of the cases
+                 whose pose the shape alone decides are used to choose for the ambiguous ones
+  learned        learned directions read from --prior-file (written by --save-prior on another run)
+  leave-one-out  learned from the landmarks of all other cases (evaluation only)
+  none           shape only
+Learned priors keep every example direction (kernel density), so a dataset scanned from another probe
+position (e.g. from the back) is handled without changing the code. If one dataset mixes positions for
+the same kidney side, give each case's position with --probe-positions: the beam direction alone cannot
+tell a flipped kidney from one scanned from another position.
+
 Example (from the repository root):
   python -m kidney.run_registration --data-root D:/TRUSTED/preprocessed_350_0p625mm --out-dir out/kidney
 """
@@ -29,34 +41,64 @@ from globalreg.cost import FieldOfView
 from globalreg.io import (read_landmarks_txt, read_mask, to_jsonable, write_landmarks_txt, write_markups_json,
                           write_slicer_transform)
 from globalreg.landmarks import rigid_fit, target_registration_errors
-from globalreg.priors import AxisDirectionPrior
+from globalreg.priors import AxisDirectionPrior, LearnedDirectionPrior, moving_direction
 from globalreg.resample import resample_to_reference
 from globalreg.transforms import apply_transform
 
-from .trusted import US_PROBE_AXIS_RAS, find_cases, probe_axis_direction_in_ct
+from .trusted import US_PROBE_AXIS_RAS, find_cases, probe_axis_direction_in_ct, to_left_frame
 
 DEFAULT_PARAMETERS = Path(__file__).with_name("parameters.json")
+PRIOR_MODES = ("rule", "self", "learned", "leave-one-out", "none")
 logger = logging.getLogger("kidney")
 
 
 def load_settings(path):
     settings = json.loads(Path(path).read_text(encoding="utf-8"))
-    return (RegistrationParameters.from_dict(settings.get("registration", {})),
-            settings.get("probe_prior", {}), settings.get("use_field_of_view", True))
+    prior = {"mode": "rule", "rule_direction_left": [-1.0, 0.0, 0.0], "concentration": 4.0, "min_examples": 10}
+    prior.update(settings.get("probe_prior", {}))
+    return (RegistrationParameters.from_dict(settings.get("registration", {})), prior,
+            settings.get("use_field_of_view", False))
 
 
-def register_case(case, parameters, probe_direction, use_field_of_view, out_dir, resample=True):
-    """Register one case and write its outputs. probe_direction: expected US probe axis in CT, or None."""
+def read_prior_file(path):
+    """Example probe directions (left-kidney frame) written by --save-prior."""
+    content = json.loads(Path(path).read_text(encoding="utf-8"))
+    return np.asarray(content["directions_left"], dtype=float), content.get("concentration")
+
+
+def write_prior_file(path, directions_left, concentration, source):
+    Path(path).write_text(json.dumps({
+        "fixed_axis_ras": list(US_PROBE_AXIS_RAS),
+        "frame": "left kidney (right-kidney directions mirrored x -> -x)",
+        "source": source, "concentration": concentration,
+        "directions_left": np.round(directions_left, 6).tolist()}, indent=2), encoding="utf-8")
+
+
+def make_prior(side, mode, settings, examples_left=None):
+    """Prior for one case. examples_left: example directions in the left-kidney frame (learned modes)."""
+    if mode == "none":
+        return None
+    if mode == "rule":
+        return AxisDirectionPrior(US_PROBE_AXIS_RAS, to_left_frame(settings["rule_direction_left"], side))
+    directions = np.array([to_left_frame(d, side) for d in examples_left])
+    return LearnedDirectionPrior(US_PROBE_AXIS_RAS, directions, settings["concentration"])
+
+
+# --- Per-case work (runs in worker processes) ---------------------------------------------------------
+
+def register_case(case, parameters, use_field_of_view):
+    """Refine all candidate poses. The prior-based selection is done afterwards (see choose_priors)."""
     ct_mask, ct_ijk_to_ras = read_mask(case.ct_mask)
     us_mask, us_ijk_to_ras = read_mask(case.us_mask)
     field_of_view = None
     if use_field_of_view and case.us_fan_mask.is_file():
         field_of_view = FieldOfView(*read_mask(case.us_fan_mask))
-    prior = AxisDirectionPrior(US_PROBE_AXIS_RAS, probe_direction) if probe_direction is not None else None
+    return register_masks(ct_mask, ct_ijk_to_ras, us_mask, us_ijk_to_ras, parameters, None, field_of_view)
 
-    result = register_masks(ct_mask, ct_ijk_to_ras, us_mask, us_ijk_to_ras, parameters, prior, field_of_view)
+
+def write_case(case, result, parameters, out_dir, resample=True):
+    """Write transform, landmarks, resampled images and report; return the summary row."""
     ct_to_us = result.transform
-
     write_slicer_transform(out_dir / f"{case.case_id}_CT_to_US.tfm", ct_to_us)
     row = {"case": case.case_id, "side": case.side, "selected": result.selected.name,
            "cost_mm": round(result.selected.cost_mm, 3), "tied_poses": result.tied_poses,
@@ -93,14 +135,67 @@ def register_case(case, parameters, probe_direction, use_field_of_view, out_dir,
     return row
 
 
-def _register_case_safely(arguments):
-    case = arguments[0]
+def _safely(function, case, *arguments):
     try:
-        return register_case(*arguments)
+        return function(case, *arguments)
     except Exception as error:  # keep the batch going, report the failure in the summary
         logging.getLogger("kidney").exception("Case %s failed", case.case_id)
-        return {"case": case.case_id, "side": case.side, "error": str(error)}
+        return error
 
+
+def _register_job(arguments):
+    return _safely(register_case, *arguments)
+
+
+def _write_job(arguments):
+    return _safely(write_case, *arguments)
+
+
+# --- Prior selection -------------------------------------------------------------------------------------
+
+def self_learned_examples(results, cases):
+    """Probe directions (left frame) of the cases whose pose the shape alone decided. No landmarks needed."""
+    return {case.case_id: to_left_frame(moving_direction(result.transform, US_PROBE_AXIS_RAS), case.side)
+            for case, result in zip(cases, results) if not result.ambiguous}
+
+
+def choose_priors(cases, results, mode, settings, prior_file=None, positions=None):
+    """Return (results with the prior applied, example directions used, mode actually used).
+
+    positions: optional {case_id: probe position label} (e.g. "flank", "back"). When a dataset mixes
+    probe positions, learned priors then only use examples scanned from the same position.
+    """
+    positions = positions or {}
+    examples = {}
+    if mode == "self":
+        examples = self_learned_examples(results, cases)
+        if len(examples) < settings["min_examples"]:
+            logger.warning("Only %d unambiguous cases (< %d): falling back to the anatomical rule",
+                           len(examples), settings["min_examples"])
+            mode, examples = "rule", {}
+    elif mode == "leave-one-out":
+        examples = {c.case_id: to_left_frame(probe_axis_direction_in_ct(c), c.side) for c in cases if c.has_landmarks}
+    elif mode == "learned":
+        directions, concentration = read_prior_file(prior_file)
+        examples = {f"example{i}": d for i, d in enumerate(directions)}
+        if concentration:
+            settings = dict(settings, concentration=concentration)
+
+    chosen = []
+    for case, result in zip(cases, results):
+        position = positions.get(case.case_id)
+        others = [d for case_id, d in examples.items()
+                  if case_id != case.case_id and (mode == "learned" or positions.get(case_id) == position)]
+        if mode in ("self", "leave-one-out", "learned") and not others:
+            raise ValueError(f"No example directions for case {case.case_id} (probe position: {position})")
+        prior = make_prior(case.side, mode, settings, others)
+        chosen.append(result if prior is None else result.with_prior(prior, settings["tie_tolerance"],
+                                                                      settings["prior_min_angle_degrees"]))
+    logger.info("Prior: %s (%d example directions)", mode, len(examples))
+    return chosen, examples, mode
+
+
+# --- Command line ---------------------------------------------------------------------------------------
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -109,9 +204,14 @@ def main(argv=None):
     parser.add_argument("--parameters", type=Path, default=DEFAULT_PARAMETERS)
     parser.add_argument("--cases", nargs="*", help="Case ids to run (default: all with CT and US masks)")
     parser.add_argument("--exclude", nargs="*", default=[], help="Case ids to skip")
-    parser.add_argument("--prior", choices=["parameters", "leave-one-out", "none"], default="parameters",
-                        help="Probe-direction prior: from the parameters file (default), estimated from the "
-                             "landmarks of all other cases of the same side (evaluation only), or none")
+    parser.add_argument("--prior", choices=PRIOR_MODES, help="Probe-direction prior (default: parameters file)")
+    parser.add_argument("--prior-file", type=Path, help="Example directions for --prior learned")
+    parser.add_argument("--save-prior", type=Path,
+                        help="Write the probe directions of this dataset for reuse with --prior learned "
+                             "(from the landmarks if every case has them, otherwise self-learned)")
+    parser.add_argument("--probe-positions", type=Path,
+                        help="JSON {case_id: label} of probe positions (e.g. flank, back) for datasets that mix "
+                             "them; learned priors (self, leave-one-out) then use same-position examples only")
     parser.add_argument("--field-of-view", action=argparse.BooleanOptionalAction, default=None,
                         help="Restrict the cost to the US fan mask (default: as in the parameters file)")
     parser.add_argument("--no-resample", action="store_true", help="Only write transforms and landmarks")
@@ -121,7 +221,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    parameters, probe_prior, use_field_of_view = load_settings(args.parameters)
+    parameters, prior_settings, use_field_of_view = load_settings(args.parameters)
+    prior_settings.update(tie_tolerance=parameters.tie_tolerance,
+                          prior_min_angle_degrees=parameters.prior_min_angle_degrees)
+    mode = args.prior or prior_settings["mode"]
+    if mode not in PRIOR_MODES:
+        parser.error(f"Unknown prior mode in parameters file: {mode}")
+    if mode == "learned" and not args.prior_file:
+        parser.error("--prior learned needs --prior-file")
     if args.field_of_view is not None:
         use_field_of_view = args.field_of_view
     split = json.loads(args.split.read_text(encoding="utf-8")) if args.split else {}
@@ -131,36 +238,45 @@ def main(argv=None):
         return 1
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
-    if args.prior == "leave-one-out":
-        directions = {c.case_id: probe_axis_direction_in_ct(c) for c in cases if c.has_landmarks}
-    jobs = []
-    for case in cases:
-        if args.prior == "none":
-            direction = None
-        elif args.prior == "leave-one-out":
-            others = [d for cid, d in directions.items() if cid != case.case_id and cid[-1] == case.side]
-            direction = np.mean(others, axis=0) if others else None
-        else:
-            direction = probe_prior.get(case.side)
-        jobs.append((case, parameters, direction, use_field_of_view, args.out_dir, not args.no_resample))
-
-    logger.info("Registering %d cases (prior: %s, field of view: %s)", len(cases), args.prior, use_field_of_view)
+    logger.info("Registering %d cases (prior: %s, field of view: %s)", len(cases), mode, use_field_of_view)
     with ProcessPoolExecutor(max_workers=max(1, args.workers)) as executor:
+        registered = list(executor.map(_register_job, [(c, parameters, use_field_of_view) for c in cases]))
+        failed = [(c, r) for c, r in zip(cases, registered) if isinstance(r, Exception)]
+        cases = [c for c, r in zip(cases, registered) if not isinstance(r, Exception)]
+        results = [r for r in registered if not isinstance(r, Exception)]
+
+        positions = json.loads(args.probe_positions.read_text(encoding="utf-8")) if args.probe_positions else {}
+        results, examples, mode = choose_priors(cases, results, mode, prior_settings, args.prior_file, positions)
         rows = []
-        for row in executor.map(_register_case_safely, jobs):
+        jobs = [(c, r, parameters, args.out_dir, not args.no_resample) for c, r in zip(cases, results)]
+        for case, row in zip(cases, executor.map(_write_job, jobs)):
+            if isinstance(row, Exception):
+                failed.append((case, row))
+                continue
             row["split"] = next((name for name, ids in split.items() if row["case"] in ids), "")
             rows.append(row)
             logger.info("%s", row)
+    rows += [{"case": c.case_id, "side": c.side, "error": str(e)} for c, e in failed]
+
+    if args.save_prior:
+        if cases and all(c.has_landmarks for c in cases):
+            directions = [to_left_frame(probe_axis_direction_in_ct(c), c.side) for c in cases]
+            source = "landmarks"
+        else:
+            directions, source = list(self_learned_examples(results, cases).values()), "self-learned"
+        write_prior_file(args.save_prior, np.array(directions), prior_settings["concentration"], source)
+        logger.info("Saved %d %s probe directions to %s", len(directions), source, args.save_prior)
 
     columns = list(dict.fromkeys(key for row in rows for key in row))
     with open(args.out_dir / "summary.csv", "w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(sorted(rows, key=lambda r: r["case"]))
     (args.out_dir / "run_settings.json").write_text(json.dumps(to_jsonable({
-        "data_root": str(args.data_root), "prior": args.prior, "split": split, "use_field_of_view": use_field_of_view,
-        "excluded": args.exclude, "parameters": parameters.to_dict(), "probe_prior": probe_prior}), indent=2),
-        encoding="utf-8")
+        "data_root": str(args.data_root), "prior": mode, "prior_settings": prior_settings,
+        "prior_file": str(args.prior_file) if args.prior_file else None, "prior_examples": len(examples),
+        "split": split, "use_field_of_view": use_field_of_view, "excluded": args.exclude,
+        "parameters": parameters.to_dict()}), indent=2), encoding="utf-8")
 
     for name in ["all", *split]:
         errors = np.array([r["tre_mean_mm"] for r in rows
@@ -168,9 +284,8 @@ def main(argv=None):
         if len(errors):
             logger.info("TRE (%s) mean %.2f mm, median %.2f mm, >10 mm: %d, >20 mm: %d (n=%d)", name,
                         errors.mean(), np.median(errors), (errors > 10).sum(), (errors > 20).sum(), len(errors))
-    failed = [r["case"] for r in rows if "error" in r]
     if failed:
-        logger.error("Failed cases: %s", failed)
+        logger.error("Failed cases: %s", [c.case_id for c, _ in failed])
     return 1 if failed else 0
 
 

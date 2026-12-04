@@ -22,8 +22,13 @@ from globalreg.landmarks import rigid_fit
 CASE_PATTERN = re.compile(r"^(\d+[LR])_")
 
 # The US volume's anterior (RAS +y) axis points towards the probe. Where it points
-# in CT is consistent within each side, and a 180 degree kidney flip reverses it.
+# in CT depends on where the probe was placed (flank, back, ...); a 180 degree
+# kidney flip reverses it.
 US_PROBE_AXIS_RAS = (0.0, 1.0, 0.0)
+
+# Left and right kidneys are mirror images across the sagittal plane (RAS x -> -x).
+# Probe directions are pooled in a common "left kidney" frame.
+_MIRROR_X = np.diag([-1.0, 1.0, 1.0])
 
 
 @dataclass(frozen=True)
@@ -88,4 +93,10 @@ def probe_axis_direction_in_ct(case):
     """Direction of the US probe axis in CT space, from the case's landmark-based rigid fit."""
     ct_to_us = rigid_fit(read_landmarks_txt(case.ct_landmarks), read_landmarks_txt(case.us_landmarks))
     return ct_to_us[:3, :3].T @ np.asarray(US_PROBE_AXIS_RAS)
+
+
+def to_left_frame(direction, side):
+    """Mirror a right-kidney direction into the left-kidney frame (and back: the mirror is its own inverse)."""
+    direction = np.asarray(direction, dtype=float)
+    return _MIRROR_X @ direction if side == "R" else direction
 

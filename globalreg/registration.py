@@ -14,7 +14,7 @@ from .cost import SymmetricSurfaceDistance
 from .icp import trimmed_point_to_plane_icp
 from .pca import candidate_rotations, principal_axes
 from .surface import surface_from_mask
-from .transforms import make_transform, pose_difference
+from .transforms import invert_rigid, make_transform, pose_difference, rotation_angle_deg
 
 logger = logging.getLogger(__name__)
 
@@ -39,16 +39,25 @@ class RegistrationParameters:
     icp_inlier_fraction: float = 0.9
     icp_tolerance: float = 1e-4
     cost_inlier_fraction: float = 0.9
+    final_inlier_fraction: float = 0.0
+    """If > 0, each distinct pose gets a last ICP pass keeping this fraction of points (1.0 = all).
+    Trimming makes the pose choice robust to partial overlap, but lets a near-symmetric organ
+    rotate a few degrees; the final pass removes that bias. Pose choice still uses the trimmed cost."""
     tie_tolerance: float = 0.05
     """Poses whose cost is within this fraction of the best are considered tied; the prior decides."""
     same_pose_degrees: float = 5.0
     same_pose_mm: float = 3.0
     """Refined poses closer than this are merged (several candidates often converge to one pose)."""
+    prior_min_angle_degrees: float = 0.0
+    """The prior only chooses between tied poses that differ by more than this rotation (e.g. a flip);
+    among closer tied poses the lowest cost wins. 0 lets the prior choose among all tied poses."""
     seed: int = 0
 
     def __post_init__(self):
         if self.candidate_strategy not in ("long_axis_roll", "axis_permutations", "identity"):
             raise ValueError(f"Unknown candidate_strategy: {self.candidate_strategy}")
+        if not 0.0 <= self.final_inlier_fraction <= 1.0:
+            raise ValueError("final_inlier_fraction must be in [0, 1]")
         for name in ("icp_inlier_fraction", "cost_inlier_fraction"):
             if not 0.0 < getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be in (0, 1]")
@@ -80,11 +89,18 @@ class PoseCandidate:
     cost_mm: float = np.inf
     prior_score: float = None
     icp_iterations: int = 0
+    final_transform: np.ndarray = None
+    """Transform after the final untrimmed pass (None if disabled). Cost and prior use `transform`."""
+
+    @property
+    def output_transform(self):
+        return self.transform if self.final_transform is None else self.final_transform
 
     def to_dict(self):
         return {"name": self.name, "initial_cost_mm": self.initial_cost_mm, "cost_mm": self.cost_mm,
                 "prior_score": self.prior_score, "icp_iterations": self.icp_iterations,
-                "transform": None if self.transform is None else self.transform.tolist()}
+                "transform": None if self.transform is None else self.transform.tolist(),
+                "final_transform": None if self.final_transform is None else self.final_transform.tolist()}
 
 
 @dataclass
@@ -105,6 +121,18 @@ class RegistrationResult:
     @property
     def ambiguous(self):
         return self.tied_poses > 1
+
+    def with_prior(self, prior, tie_tolerance, prior_min_angle_degrees=0.0):
+        """Re-select among the refined poses with another prior, without registering again.
+
+        Used when the prior is only known after a first pass, e.g. one learned from the
+        unambiguous cases of the same dataset.
+        """
+        poses = [dataclasses.replace(p) for p in self.distinct_poses]
+        selected, tied = _select(poses, prior, tie_tolerance, prior_min_angle_degrees)
+        diagnostics = dict(self.diagnostics, prior=prior.to_dict() if hasattr(prior, "to_dict") else None)
+        return dataclasses.replace(self, transform=selected.output_transform, selected=selected, distinct_poses=poses,
+                                   tied_poses=tied, diagnostics=diagnostics)
 
     def to_dict(self):
         return {
@@ -166,7 +194,6 @@ def register_surfaces(moving, fixed, parameters=None, prior=None, field_of_view=
         candidate.transform = icp.transform
         candidate.icp_iterations = icp.iterations
         candidate.cost_mm = cost(icp.transform)
-        candidate.prior_score = prior.score(icp.transform) if prior is not None else None
 
     # 3. Merge candidates that converged to the same pose, keep the lowest cost of each.
     distinct = []
@@ -174,15 +201,22 @@ def register_surfaces(moving, fixed, parameters=None, prior=None, field_of_view=
         if not any(_same_pose(candidate, kept, moving_axes.center, parameters) for kept in distinct):
             distinct.append(candidate)
 
-    # 4. Select: among poses tied on cost, the prior decides.
+    # 4. Optional final pass on each distinct pose with (almost) all points.
+    if parameters.final_inlier_fraction > 0:
+        for pose in distinct:
+            pose.final_transform = trimmed_point_to_plane_icp(
+                moving.points[::icp_stride], fixed.points, fixed.normals, pose.transform, fixed_tree=fixed_tree,
+                field_of_view=field_of_view, max_iterations=parameters.icp_max_iterations,
+                inlier_fraction=parameters.final_inlier_fraction, tolerance=parameters.icp_tolerance).transform
+
+    # 5. Select: among poses tied on cost, the prior decides.
+    selected, tied = _select(distinct, prior, parameters.tie_tolerance, parameters.prior_min_angle_degrees)
     best_cost = distinct[0].cost_mm
-    tied = [c for c in distinct if c.cost_mm <= best_cost * (1.0 + parameters.tie_tolerance)]
-    selected = max(tied, key=lambda c: c.prior_score) if prior is not None else tied[0]
     margin = (distinct[1].cost_mm - best_cost) / best_cost if len(distinct) > 1 else np.inf
 
     result = RegistrationResult(
-        transform=selected.transform, selected=selected, candidates=candidates, distinct_poses=distinct,
-        tied_poses=len(tied), cost_margin=float(margin), seconds=time.perf_counter() - start_time,
+        transform=selected.output_transform, selected=selected, candidates=candidates, distinct_poses=distinct,
+        tied_poses=tied, cost_margin=float(margin), seconds=time.perf_counter() - start_time,
         diagnostics={
             "moving_pca_variances": moving_axes.variances.tolist(),
             "fixed_pca_variances": fixed_axes.variances.tolist(),
@@ -192,8 +226,29 @@ def register_surfaces(moving, fixed, parameters=None, prior=None, field_of_view=
             "field_of_view": field_of_view is not None,
         })
     logger.debug("Selected %s (cost %.2f mm, %d tied poses) in %.1f s", selected.name, selected.cost_mm,
-                 len(tied), result.seconds)
+                 tied, result.seconds)
     return result
+
+
+def _select(distinct, prior, tie_tolerance, prior_min_angle_degrees=0.0):
+    """Pose with the best prior score among those within tie_tolerance of the lowest cost.
+
+    distinct must be sorted by cost. Tied poses closer than prior_min_angle_degrees to a
+    lower-cost tied pose are variants of it, not alternative orientations: they are not
+    offered to the prior.
+    """
+    best_cost = distinct[0].cost_mm
+    tied = [c for c in distinct if c.cost_mm <= best_cost * (1.0 + tie_tolerance)]
+    if prior is None:
+        return tied[0], len(tied)
+    for pose in distinct:
+        pose.prior_score = prior.score(pose.transform)
+    options = []
+    for pose in tied:
+        if not any(rotation_angle_deg(pose.transform @ invert_rigid(kept.transform)) < prior_min_angle_degrees
+                   for kept in options):
+            options.append(pose)
+    return max(options, key=lambda c: c.prior_score), len(tied)
 
 
 def _same_pose(a, b, moving_center, parameters):

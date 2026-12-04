@@ -20,13 +20,31 @@ data layout.
    built once). Refined poses closer than `same_pose_degrees`/`same_pose_mm` are
    merged. All distinct poses within `tie_tolerance` of the best cost are
    considered tied, and the organ prior chooses among them.
-5. **Diagnostics.** `tied_poses` (> 1 means the shape alone was ambiguous) and
+5. **Final pass.** With `final_inlier_fraction` > 0, the chosen pose gets a last
+   ICP pass on (almost) all points. Trimming makes the choice between poses
+   robust, but lets a near-symmetric organ slide 3-15 degrees; the untrimmed
+   pass removes that bias (kidney: mean TRE 8.5 -> 8.0 mm, median 7.5 -> 7.0 mm).
+6. **Diagnostics.** `tied_poses` (> 1 means the shape alone was ambiguous) and
    `cost_margin` are reported so near-ties can be reviewed.
 
 Why the prior: a kidney is close to symmetric under a 180 degree flip. On the
 TRUSTED data, the wrong and the correct pose differ by only 1-3% in surface
 distance, below the noise from CT/US segmentation differences, so no shape-only
 cost can choose reliably.
+
+## Priors (`priors.py`)
+
+- `AxisDirectionPrior`: a fixed-image axis should point along one known
+  direction in the moving image (a rule, e.g. the US beam axis points to the
+  kidney's flank in CT).
+- `LearnedDirectionPrior`: the same, learned from example directions of
+  correctly registered cases, scored as a kernel density on the sphere, so
+  several clusters (several probe positions) are allowed.
+- `MinimumRotationPrior`: prefer small rotations (images already roughly aligned).
+
+`RegistrationResult.with_prior(prior, tie_tolerance)` re-selects among the
+refined poses without registering again, so a prior can be learned after a first
+pass, e.g. from the cases whose pose the shape alone decided (no landmarks).
 
 ## Conventions
 

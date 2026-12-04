@@ -16,9 +16,8 @@ python -m kidney.run_registration \
 ```
 
 `--exclude` skips cases whose original US landmarks are off the kidney mask.
-Use `--no-resample` to only write transforms and landmarks, `--prior none` to
-see shape-only results, and `--prior leave-one-out` to use a direction learned
-from the other cases' landmarks (evaluation only).
+Use `--no-resample` to only write transforms and landmarks, and `--prior` to
+choose the orientation prior (below).
 
 ## Outputs (per case)
 
@@ -35,14 +34,31 @@ from the other cases' landmarks (evaluation only).
 `tied_poses` and `ambiguous` (the shape alone could not decide), cost margin
 and run time.
 
-## Orientation prior
+## Orientation prior (which way the beam points)
 
 A kidney is close to symmetric under a 180 degree flip, so the correct and the
 flipped pose fit the surfaces almost equally well (1-3% cost difference). When
-poses are tied within 5%, the one consistent with the acquisition is chosen:
-the transducer side of the US volume (RAS +y) points laterally in CT, toward
-the kidney's own flank (RAS -x for a left kidney, +x for a right kidney). This
-rule is fixed, not learned (`parameters.json`), so it applies to every case.
+poses are tied within 5%, a prior on the direction of the US beam axis (US RAS
++y, towards the probe) in CT chooses. `--prior` (default: `probe_prior.mode` in
+`parameters.json`):
+
+| Mode | What it knows | Needs |
+| --- | --- | --- |
+| `rule` (default) | The probe is on the kidney's own flank: the beam axis points laterally in CT (RAS -x for a left kidney, +x for a right one) | nothing |
+| `self` | Learned from the same dataset: the beam directions of the cases the shape alone decides (35 of 54 here) are used for the ambiguous ones | nothing, at least `min_examples` unambiguous cases |
+| `learned` | Beam directions saved from another dataset with `--save-prior` | `--prior-file` |
+| `leave-one-out` | Learned from the landmarks of all other cases | landmarks (evaluation only) |
+| `none` | Shape only | |
+
+Learned priors keep every example direction (a kernel density on the sphere,
+`concentration` 4 is about 30 degrees wide), so a dataset scanned from another
+position, e.g. from the back, needs no code change: `self` learns it. If one
+dataset mixes positions for the same side, pass `--probe-positions` (a JSON
+`{case_id: label}`), because the beam direction alone cannot tell a flipped
+kidney from one scanned from another position. Directions are pooled across
+sides by mirroring right kidneys (x -> -x).
+`trusted_probe_directions.json` holds the 54 TRUSTED directions (from landmarks)
+for `--prior learned` on a new dataset.
 
 ## Results (54 cases, 2026-12-04)
 
@@ -51,12 +67,15 @@ TRE in mm after global alignment, mean over the 7 landmarks of each case.
 | Method | Mean | Median | > 10 mm | > 20 mm | s / case |
 | --- | --- | --- | --- | --- | --- |
 | Original `pca_icp` | 10.9 | 6.9 | 8 | 4 | 38.5 |
-| `globalreg`, shape only (`--prior none`) | 14.7 | 8.1 | 15 | 8 | 3 |
-| `globalreg` + anatomical rule (default) | 8.5 | 7.5 | 11 | 1 | 3 |
-| `globalreg` + learned direction, leave-one-out | 8.6 | 7.5 | 10 | 1 | 3 |
+| `globalreg`, shape only (`--prior none`) | 14.2 | 7.4 | 15 | 8 | 3.5 |
+| `globalreg` + rule (default) | 8.0 | 7.0 | 7 | 1 | 3.5 |
+| `globalreg` + self-learned | 8.0 | 7.0 | 7 | 1 | 3.5 |
+| `globalreg` + learned from landmarks, leave-one-out | 8.0 | 7.0 | 7 | 1 | 3.5 |
 | Rigid fit to the landmarks (lower bound) | 4.5 | 4.2 | 0 | 0 | |
 
-The shape was ambiguous in 19 of 54 cases; the prior resolved 18. 510R is still
-flipped: it was scanned from the back rather than the flank. It is reported
-with `ambiguous = True`. Reproduce the original-method row with
-`python -m kidney.benchmark_legacy --data-root ... --out-dir ...`.
+Without 510R (53 cases): original 10.1 / 6.9 mm with 3 cases > 20 mm, new 7.2 /
+7.0 mm with none. The shape was ambiguous in 19 of 54 cases. 510R is still
+flipped: the wrong pose points the beam laterally and the right one
+posterolaterally, both common in this dataset, so no beam-direction prior can
+choose; it is reported with `ambiguous = True`. Reproduce the original-method
+row with `python -m kidney.benchmark_legacy --data-root ... --out-dir ...`.

@@ -14,7 +14,7 @@ from globalreg import RegistrationParameters, register_masks
 from globalreg.icp import trimmed_point_to_plane_icp
 from globalreg.io import read_slicer_transform, write_markups_json, write_slicer_transform
 from globalreg.landmarks import rigid_fit, target_registration_errors
-from globalreg.priors import AxisDirectionPrior, MinimumRotationPrior
+from globalreg.priors import AxisDirectionPrior, LearnedDirectionPrior, MinimumRotationPrior, prior_from_dict
 from globalreg.surface import surface_from_mask
 from globalreg.transforms import (apply_transform, invert_rigid, is_rigid, make_transform, rotation_about_axis,
                                   rotation_angle_deg)
@@ -105,6 +105,17 @@ class RegistrationTests(unittest.TestCase):
         result = self.register(organ_mask(with_bump=False), truth, prior)
         self.assertGreater(result.tied_poses, 1, "a symmetric shape should be reported as ambiguous")
         self.assertLess(rotation_angle_deg(result.transform @ invert_rigid(truth)), 5.0)
+
+    def test_learned_prior_reselects_without_registering_again(self):
+        truth = make_transform(rotation_about_axis([0, 0, 1], np.radians(120)), [2.0, 1.0, -1.0])
+        fixed_axis = np.array([1.0, 1.0, 1.0]) / np.sqrt(3.0)
+        expected = truth[:3, :3].T @ fixed_axis
+        unrelated = np.cross(expected, [0.0, 0.0, 1.0])
+        # Two clusters of example directions (two probe positions); the true one is among them.
+        prior = LearnedDirectionPrior(fixed_axis, [expected, expected + 0.1, unrelated, unrelated - 0.1])
+        result = self.register(organ_mask(with_bump=False), truth).with_prior(prior, self.parameters.tie_tolerance)
+        self.assertLess(rotation_angle_deg(result.transform @ invert_rigid(truth)), 5.0)
+        self.assertIsInstance(prior_from_dict(prior.to_dict()), LearnedDirectionPrior)
 
     def test_minimum_rotation_prior(self):
         prior = MinimumRotationPrior()
