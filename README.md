@@ -1,9 +1,11 @@
 # Initial Registration Repository
 
-This repository contains four registration workflows:
+This repository contains these registration workflows:
 
+- `globalreg`: shared global rigid registration core (PCA candidates, trimmed point-to-plane ICP, prior-aware selection for near-symmetric organs). See [globalreg/README.md](globalreg/README.md).
+- `kidney`: TRUSTED kidney CT -> US global registration built on `globalreg`, with aligned landmarks and CT resampled on the US grid. See [kidney/README.md](kidney/README.md).
 - `affine`: SimpleITK-based SDM + affine registration for CT/US kidney data (TRUSTED-style layout).
-- `pca_icp`: VTK PCA + ICP registration for paired CT/US segmentations.
+- `pca_icp`: original VTK PCA + ICP registration (legacy; kept for comparison, superseded by `globalreg` + `kidney`).
 - `landmark_registration`: Landmark-based registration from MNI `.tag` files using a JSON manifest (default MRI -> US).
 
 - `prostate_global_registration`: MuReg and TCIA prostate **MR-to-US** rigid initialization. See [the prostate guide](prostate_global_registration/README.md).
@@ -13,7 +15,7 @@ This repository contains four registration workflows:
 Use this quick guide:
 
 - You have CT/US images + masks and want SDM-driven affine registration: use `affine`.
-- You have paired CT/US kidney masks and want PCA+ICP rigid/similarity/affine options: use `pca_icp`.
+- You have paired CT/US kidney masks and want a rigid global alignment: use `kidney` (or `pca_icp` for the original method).
 - You have landmark pairs in MNI `.tag` and want transform + TRE/LC2 reports: use `landmark_registration`.
 - You have prostate MR/US images and gland masks: use `prostate_global_registration`.
 

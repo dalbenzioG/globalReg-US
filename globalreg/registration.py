@@ -1,0 +1,201 @@
+"""Global rigid registration: PCA candidates -> trimmed ICP refinement -> prior-aware selection."""
+
+import dataclasses
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from .cost import SymmetricSurfaceDistance
+from .icp import trimmed_point_to_plane_icp
+from .pca import candidate_rotations, principal_axes
+from .surface import surface_from_mask
+from .transforms import make_transform, pose_difference
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RegistrationParameters:
+    """All tunable settings in one place. Organ folders keep their values in a JSON file."""
+
+    surface_points: int = 4000
+    """Surface points sampled per mask."""
+    surface_smoothing_mm: float = 0.0
+    """Gaussian smoothing of the masks before surface extraction (0 = none)."""
+    candidate_strategy: str = "long_axis_roll"
+    """'long_axis_roll' (elongated organs), 'axis_permutations' (compact organs) or 'identity'."""
+    roll_steps: int = 12
+    """Roll samples around the long axis per long-axis direction (long_axis_roll only)."""
+    refine_top_k: int = 0
+    """Refine only the k best candidates by initial cost; 0 refines all of them."""
+    icp_points: int = 2000
+    """Moving points used by ICP (subset of surface_points)."""
+    icp_max_iterations: int = 50
+    icp_inlier_fraction: float = 0.9
+    icp_tolerance: float = 1e-4
+    cost_inlier_fraction: float = 0.9
+    tie_tolerance: float = 0.05
+    """Poses whose cost is within this fraction of the best are considered tied; the prior decides."""
+    same_pose_degrees: float = 5.0
+    same_pose_mm: float = 3.0
+    """Refined poses closer than this are merged (several candidates often converge to one pose)."""
+    seed: int = 0
+
+    def __post_init__(self):
+        if self.candidate_strategy not in ("long_axis_roll", "axis_permutations", "identity"):
+            raise ValueError(f"Unknown candidate_strategy: {self.candidate_strategy}")
+        for name in ("icp_inlier_fraction", "cost_inlier_fraction"):
+            if not 0.0 < getattr(self, name) <= 1.0:
+                raise ValueError(f"{name} must be in (0, 1]")
+        if self.tie_tolerance < 0:
+            raise ValueError("tie_tolerance must be >= 0")
+
+    @classmethod
+    def from_dict(cls, values):
+        known = {f.name for f in dataclasses.fields(cls)}
+        unknown = set(values) - known
+        if unknown:
+            raise ValueError(f"Unknown registration parameters: {sorted(unknown)}")
+        return cls(**values)
+
+    @classmethod
+    def from_json(cls, path):
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    def to_dict(self):
+        return dataclasses.asdict(self)
+
+
+@dataclass
+class PoseCandidate:
+    name: str
+    initial_transform: np.ndarray
+    initial_cost_mm: float
+    transform: np.ndarray = None
+    cost_mm: float = np.inf
+    prior_score: float = None
+    icp_iterations: int = 0
+
+    def to_dict(self):
+        return {"name": self.name, "initial_cost_mm": self.initial_cost_mm, "cost_mm": self.cost_mm,
+                "prior_score": self.prior_score, "icp_iterations": self.icp_iterations,
+                "transform": None if self.transform is None else self.transform.tolist()}
+
+
+@dataclass
+class RegistrationResult:
+    transform: np.ndarray
+    """Moving -> fixed, 4x4, RAS."""
+    selected: PoseCandidate
+    candidates: list
+    distinct_poses: list
+    """Refined poses after merging duplicates, sorted by cost."""
+    tied_poses: int
+    """Number of distinct poses within tie_tolerance of the best cost (1 = unambiguous)."""
+    cost_margin: float
+    """Relative cost gap between the best and the second-best distinct pose."""
+    seconds: float
+    diagnostics: dict = field(default_factory=dict)
+
+    @property
+    def ambiguous(self):
+        return self.tied_poses > 1
+
+    def to_dict(self):
+        return {
+            "transform_moving_to_fixed_ras": self.transform.tolist(),
+            "selected_candidate": self.selected.name,
+            "cost_mm": self.selected.cost_mm,
+            "prior_score": self.selected.prior_score,
+            "tied_poses": self.tied_poses,
+            "ambiguous": self.ambiguous,
+            "cost_margin": self.cost_margin,
+            "seconds": self.seconds,
+            "distinct_poses": [p.to_dict() for p in self.distinct_poses],
+            "diagnostics": self.diagnostics,
+        }
+
+
+def register_masks(moving_mask, moving_ijk_to_ras, fixed_mask, fixed_ijk_to_ras,
+                   parameters=None, prior=None, field_of_view=None):
+    """Register two binary masks (arrays + voxel-to-RAS matrices). See register_surfaces."""
+    parameters = parameters or RegistrationParameters()
+    moving = surface_from_mask(moving_mask, moving_ijk_to_ras, parameters.surface_points, parameters.seed,
+                               parameters.surface_smoothing_mm)
+    fixed = surface_from_mask(fixed_mask, fixed_ijk_to_ras, parameters.surface_points, parameters.seed,
+                              parameters.surface_smoothing_mm)
+    return register_surfaces(moving, fixed, parameters, prior, field_of_view)
+
+
+def register_surfaces(moving, fixed, parameters=None, prior=None, field_of_view=None):
+    """Find the rigid transform that maps the moving surface onto the fixed surface.
+
+    :param moving, fixed: globalreg.Surface
+    :param prior: optional object with score(transform) -> [-1, 1], used to break ties.
+    :param field_of_view: optional globalreg.cost.FieldOfView of the fixed image.
+    """
+    parameters = parameters or RegistrationParameters()
+    start_time = time.perf_counter()
+
+    moving_axes = principal_axes(moving.points)
+    fixed_axes = principal_axes(fixed.points)
+    cost = SymmetricSurfaceDistance(moving.points, fixed.points, parameters.cost_inlier_fraction, field_of_view)
+
+    # 1. Candidate initial poses: PCA rotations about the centroids.
+    candidates = []
+    for name, rotation in candidate_rotations(moving_axes, fixed_axes, parameters.candidate_strategy,
+                                              parameters.roll_steps):
+        initial = make_transform(rotation, fixed_axes.center - rotation @ moving_axes.center)
+        candidates.append(PoseCandidate(name, initial, cost(initial, stride=4)))
+    candidates.sort(key=lambda c: c.initial_cost_mm)
+    to_refine = candidates[:parameters.refine_top_k] if parameters.refine_top_k > 0 else candidates
+
+    # 2. Local refinement of each candidate.
+    icp_stride = max(1, len(moving) // max(parameters.icp_points, 1))
+    fixed_tree = cKDTree(fixed.points)
+    for candidate in to_refine:
+        icp = trimmed_point_to_plane_icp(
+            moving.points[::icp_stride], fixed.points, fixed.normals, candidate.initial_transform,
+            fixed_tree=fixed_tree, field_of_view=field_of_view, max_iterations=parameters.icp_max_iterations,
+            inlier_fraction=parameters.icp_inlier_fraction, tolerance=parameters.icp_tolerance)
+        candidate.transform = icp.transform
+        candidate.icp_iterations = icp.iterations
+        candidate.cost_mm = cost(icp.transform)
+        candidate.prior_score = prior.score(icp.transform) if prior is not None else None
+
+    # 3. Merge candidates that converged to the same pose, keep the lowest cost of each.
+    distinct = []
+    for candidate in sorted(to_refine, key=lambda c: c.cost_mm):
+        if not any(_same_pose(candidate, kept, moving_axes.center, parameters) for kept in distinct):
+            distinct.append(candidate)
+
+    # 4. Select: among poses tied on cost, the prior decides.
+    best_cost = distinct[0].cost_mm
+    tied = [c for c in distinct if c.cost_mm <= best_cost * (1.0 + parameters.tie_tolerance)]
+    selected = max(tied, key=lambda c: c.prior_score) if prior is not None else tied[0]
+    margin = (distinct[1].cost_mm - best_cost) / best_cost if len(distinct) > 1 else np.inf
+
+    result = RegistrationResult(
+        transform=selected.transform, selected=selected, candidates=candidates, distinct_poses=distinct,
+        tied_poses=len(tied), cost_margin=float(margin), seconds=time.perf_counter() - start_time,
+        diagnostics={
+            "moving_pca_variances": moving_axes.variances.tolist(),
+            "fixed_pca_variances": fixed_axes.variances.tolist(),
+            "moving_points": len(moving), "fixed_points": len(fixed),
+            "refined_candidates": len(to_refine),
+            "prior": prior.to_dict() if prior is not None and hasattr(prior, "to_dict") else None,
+            "field_of_view": field_of_view is not None,
+        })
+    logger.debug("Selected %s (cost %.2f mm, %d tied poses) in %.1f s", selected.name, selected.cost_mm,
+                 len(tied), result.seconds)
+    return result
+
+
+def _same_pose(a, b, moving_center, parameters):
+    angle, displacement = pose_difference(a.transform, b.transform, moving_center)
+    return angle < parameters.same_pose_degrees and displacement < parameters.same_pose_mm

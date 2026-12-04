@@ -1,0 +1,32 @@
+{
+  "registration": {
+    "surface_points": 4000,
+    "surface_smoothing_mm": 1.0,
+    "candidate_strategy": "long_axis_roll",
+    "roll_steps": 12,
+    "refine_top_k": 0,
+    "icp_points": 2000,
+    "icp_max_iterations": 50,
+    "icp_inlier_fraction": 0.9,
+    "icp_tolerance": 0.0001,
+    "cost_inlier_fraction": 0.9,
+    "tie_tolerance": 0.05,
+    "same_pose_degrees": 5.0,
+    "same_pose_mm": 3.0,
+    "seed": 0
+  },
+  "use_field_of_view": false,
+  "probe_prior": {
+    "L": [
+      -1.0,
+      0.0,
+      0.0
+    ],
+    "R": [
+      1.0,
+      0.0,
+      0.0
+    ]
+  },
+  "probe_prior_note": "Anatomical rule, not learned: the transducer side of the US volume (RAS +y) points laterally in CT, towards the kidney's own flank (RAS -x for a left kidney, +x for a right kidney)."
+}
