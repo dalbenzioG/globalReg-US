@@ -1,156 +1,131 @@
-# Initial Registration Repository
+# Initial Registration
 
-This repository contains four registration workflows:
+Global (initial) registration of organ segmentations between two modalities, e.g. CT -> US for the
+kidney and MR -> TRUS for the prostate. The result is the starting point for deformable registration
+(for example [multiReg-MONAI](https://github.com/dalbenzioG/multiReg-MONAI) or uniGradICON).
 
-- `affine`: SimpleITK-based SDM + affine registration for CT/US kidney data (TRUSTED-style layout).
-- `pca_icp`: VTK PCA + ICP registration for paired CT/US segmentations.
-- `landmark_registration`: Landmark-based registration from MNI `.tag` files using a JSON manifest (default MRI -> US).
+Every organ uses the same code, [`globalreg`](globalreg/README.md). An organ folder only holds its
+parameters, its orientation prior and its data layout.
 
-- `prostate_global_registration`: MuReg and TCIA prostate **MR-to-US** rigid initialization. See [the prostate guide](prostate_global_registration/README.md).
+| Folder | What it is |
+| --- | --- |
+| `globalreg/` | Shared method: PCA candidates, ICP, pose selection, optional final scaling (A-ICP), batch runner, MONAI dataset export |
+| `kidney/` | TRUSTED kidney CT -> US: runner, parameters, train/val/test split, multiReg-MONAI export. See [kidney/README.md](kidney/README.md) |
+| `prostate/` | Prostate MR -> TRUS with the same method. See [prostate/README.md](prostate/README.md) |
+| `tests/` | Synthetic tests for `globalreg`, no data needed |
 
-## Choose A Mode
+## Install
 
-Use this quick guide:
+Python 3.10+.
 
-- You have CT/US images + masks and want SDM-driven affine registration: use `affine`.
-- You have paired CT/US kidney masks and want PCA+ICP rigid/similarity/affine options: use `pca_icp`.
-- You have landmark pairs in MNI `.tag` and want transform + TRE/LC2 reports: use `landmark_registration`.
-- You have prostate MR/US images and gland masks: use `prostate_global_registration`.
-
-```mermaid
-flowchart TD
-    start[ChooseRegistrationTask] --> modeChoice[SelectMode]
-    modeChoice --> affineMode[AffineMode]
-    modeChoice --> pcaMode[PCAICPMode]
-    modeChoice --> landmarkMode[LandmarkMode]
-    modeChoice --> prostateMode[ProstateGlobalRegistration]
-    affineMode --> affineDocs[affine/REGISTRATION_README.md]
-    pcaMode --> pcaDocs[pca_icp/REGISTRATION_README.md]
-    landmarkMode --> landmarkDocs[landmark_registration/REGISTRATION_README.md]
-    prostateMode --> prostateDocs[prostate_global_registration/README.md]
+```bash
+pip install numpy scipy scikit-image nibabel SimpleITK
+python -m unittest discover -s tests -v     # from the repository root
 ```
 
-## Prerequisites
+## Methods and options
 
-- Python 3.10+ recommended.
-- For the original three workflows, run commands from repository root: `C:/Users/Gabriella/Documents/Initial_Registration`.
-- Install mode-specific dependencies in your environment:
-  - `affine`: SimpleITK, tqdm
-  - `pca_icp`: vtk, nibabel, numpy, scipy
-  - `landmark_registration`: numpy, scipy; optional nibabel for LC2 and optional vtk (NumPy fallback exists for transforms)
+Everything is chosen in a parameters JSON file (`kidney/parameters.json`, `prostate/parameters.json`)
+or on the command line.
 
-## Quick Start
+| Option | Values | What it does |
+| --- | --- | --- |
+| `--method` (`"preset"` in the file) | `simple` | Plain PCA + ICP. Aligns the principal axes, tries the 4 sign flips, runs ICP on all points and keeps the lowest surface distance. No prior. Fast, but can flip near-symmetric organs. |
+| | `robust` | PCA candidates (24 long-axis rolls for elongated organs, or 24 axis permutations for compact ones), trimmed ICP, a prior that chooses among poses that fit equally well, then untrimmed and symmetric ICP passes. Kidney default. |
+| `--scaling` (`"final_scaling"`) | `none` | Rigid output (6 parameters). |
+| | `isotropic` | Adds one scale factor (scaled ICP). |
+| | `long_axis` | Adds a scale along the organ's longest axis only. |
+| | `anisotropic` | Adds one scale per principal axis (A-ICP, Chen et al. 2015). This is a 9-parameter affine. Kidney default. |
+| `scale_min`, `scale_max` | default 0.8 and 1.25 | Bounds on each scale factor. |
+| `--prior` (kidney) / `"prior"` (file) | see the organ README | Breaks ties between poses that fit equally well (robust method only). |
 
-### 1) Affine (TRUSTED CT/US)
+Scaling runs after the rigid pose is chosen, so it never changes which pose wins. It corrects organs
+that are segmented longer or shorter in one modality: on TRUSTED the US kidney masks are about 9%
+smaller than the CT masks. When scaling is on, the rigid pose is also saved (`*_rigid.tfm` and
+`rigid_transform_moving_to_fixed_ras` in the report).
 
-Step 1 - validate metadata and generate SDMs:
+All transforms are 4x4 matrices in RAS that map moving to fixed (`p_fixed = T @ p_moving`). The
+`.tfm` files open in 3D Slicer: put the moving image, segmentation or landmarks under the transform.
 
-```powershell
-python affine/validate_and_generate_sdm.py --ct_img_dir "C:\path\to\TRUSTED\CT_DATA\CT_images" --us_img_dir "C:\path\to\TRUSTED\US_DATA\US_images" --ct_mask_dir "C:\path\to\TRUSTED\CT_DATA\CT_masks" --us_mask_dir "C:\path\to\TRUSTED\US_DATA\US_masks" --out_dir "C:\path\to\TRUSTED\sdms" --report_format json
+## Quick start
+
+**Kidney (TRUSTED).** Registration, then the multiReg-MONAI dataset:
+
+```bash
+python -m kidney.run_registration --data-root D:/TRUSTED/preprocessed_350_0p625mm --out-dir D:/TRUSTED/global_registration_ct_to_us_aicp \
+    --split kidney/trusted_split.json --workers 6
+python -m kidney.export_multireg --run-dir D:/TRUSTED/global_registration_ct_to_us_aicp \
+    --data-root D:/TRUSTED/preprocessed_350_0p625mm --out-dir D:/TRUSTED/multireg_monai_kidney_aicp
+# Optional lower resolution: add --spacing 1.25 --size 176 and use another --out-dir
 ```
 
-Step 2 - run affine registration:
+Add `--method simple` for plain PCA + ICP, or `--scaling none` for a rigid result.
 
-```powershell
-python affine/run_affine_registration.py --sdm_dir "C:\path\to\TRUSTED\sdms" --ct_img_dir "C:\path\to\TRUSTED\CT_DATA\CT_images" --us_img_dir "C:\path\to\TRUSTED\US_DATA\US_images" --out_dir "C:\path\to\TRUSTED\aligned" --save_transform --transform_dir "C:\path\to\TRUSTED\transforms"
+**Prostate, or any other dataset.** Write a manifest with one row per case, then run:
+
+```text
+case,moving_mask,fixed_mask,moving_image,fixed_image,moving_landmarks,fixed_landmarks
+P001,mr/P001_mask.nii.gz,us/P001_mask.nii.gz,mr/P001.nii.gz,us/P001.nii.gz,,
 ```
 
-### 2) PCA + ICP (CT/US Masks)
-
-Main registration:
-
-```powershell
-python -m pca_icp.run_pca_icp_registration --base_dir "C:\path\to\dataset_root" --out_dir "C:\path\to\output_reports" --icp_mode rigid
+```bash
+python -m prostate.run_registration --manifest pairs.csv --out-dir out/prostate --scaling anisotropic
+python -m globalreg.batch --manifest pairs.csv --parameters my_organ.json --out-dir out/my_organ \
+    --monai-dir out/my_organ_monai --split split.json
 ```
 
-Optional: resample full CT into US space from a CT->US transform:
+Only `case`, `moving_mask` and `fixed_mask` are required. Landmarks (RAS text files, N x 3) are used
+only for evaluation and are never used for fitting.
 
-```powershell
-python -m pca_icp.resample_ct_to_us --ct "C:\path\to\314L_imgCT.nii.gz" --us_reference "C:\path\to\dataset_root\US_masks\314L_maskUS.nii.gz" --tfm "C:\path\to\transforms\314L_CT_to_US_pca_icp.tfm" --out "C:\path\to\314L_CT_in_US_space.nii.gz"
+## MONAI dataset for deformable registration
+
+`kidney.export_multireg` and `globalreg.batch --monai-dir` write the layout that multiReg-MONAI reads:
+
+```text
+out/{train,val,test}/{moving_images,fixed_images,moving_labels,fixed_labels}/{case}.nii.gz
+out/landmarks/{case}_moving_in_fixed.txt, {case}_fixed.txt
+out/dataset.json
 ```
 
-Optional: crop CT images/masks by mask-centered XY crop:
+- Moving data (CT or MR) is already globally aligned and resampled on the fixed (US) grid.
+- Labels are 4D, channels last, uint8. Channel 0 is the organ mask. Channels 1..N hold one 2 mm sphere
+  per landmark, in file order, so the training code computes TRE from label centroids.
+- Files share the case name in every folder, so pairing by sorted filename works.
+- multiReg-MONAI pads or crops each volume to `--img-size` (default 128) around its centre. Check that
+  the organ and its landmarks survive the crop. For the kidney, use one of these:
+  - the 1.25 mm, 176³ export with `--img-size 192` (176 is padded to 192);
+  - the native 0.625 mm, 350³ export with `--img-size 352`.
 
-```powershell
-python -m pca_icp.crop_ct_by_mask --batch_root "C:\path\to\kidney_dataset\TRUSTED" --out_dir "C:\path\to\TRUSTED_cropped" --target_xy 512 512 --bbox_margin_xy 12 12
-```
+## Using another dataset (e.g. carotid)
 
-### 3) Landmark Registration (MNI `.tag`, JSON Manifest)
+1. Segment the structure in both modalities and write a manifest. The masks drive everything.
+2. Copy `prostate/parameters.json` and choose the candidates:
+   - Elongated structure (kidney, liver lobe, carotid): `"candidate_strategy": "long_axis_roll"`.
+   - Compact structure (prostate): `"axis_permutations"`.
+3. Choose a prior for poses that fit equally well:
+   - `{"type": "minimum_rotation"}` when both images share the patient orientation.
+   - `{"type": "axis_direction", "fixed_axis": [0, 1, 0], "expected_moving_direction": [...]}` when you
+     know where the US beam points in the other modality.
+   - The kidney runner can also learn the beam direction from the data (`--prior self`).
+4. Carotid notes:
+   - A vessel segment is close to a cylinder, so its roll about the vessel axis is not defined by the
+     shape. Include the bifurcation (common, internal and external carotid) in both masks: it is the
+     asymmetric part that fixes the roll and the up-down direction.
+   - If the US shows only part of the vessel, crop the CT/MR mask to a similar length. Otherwise PCA
+     and scaling see different extents.
+   - Start with `final_scaling` `none` or `isotropic`. Per-axis scaling along a truncated vessel, or
+     across a lumen whose diameter pulses, fits noise rather than anatomy.
+5. Run once with `--method simple` and once with `robust`. If you have landmarks, compare the TRE in
+   `summary.csv`. Freeze the settings on development cases before reporting test results.
 
-Main batch run:
+## Kidney results (TRUSTED, latest version: robust + A-ICP)
 
-```powershell
-python -m landmark_registration.run_landmark_registration --manifest "C:\path\to\resect_manifest.json" --out_dir "C:\path\to\landmark_outputs" --model rigid
-```
+Mean TRE in mm after global registration, 54 cases. "3 landmarks" is the paper subset (lateral cortical
+border, superior pole, inferior pole).
 
-Manifest shape:
+| Cases | 7 landmarks | 3 landmarks |
+| --- | --- | --- |
+| All 54 | 6.85 | 7.28 |
+| 53, without 510R (still flipped) | 5.98 | 5.93 |
 
-```json
-{
-  "cases": [
-    {
-      "case_id": "Case1",
-      "tag_path": "C:/path/to/Case1-MRI-beforeUS.tag",
-      "moving_image_path": "C:/path/to/Case1_MRI.nii.gz",
-      "fixed_image_path": "C:/path/to/Case1_US.nii.gz"
-    }
-  ]
-}
-```
-
-### 4) Prostate Global Registration (MuReg and TCIA)
-
-Run this self-contained project's commands from its own folder:
-
-    cd prostate_global_registration
-    python -m pip install ".[tcia,dicom]"
-    python -m unittest discover -s tests -v
-
-See the [prostate README](prostate_global_registration/README.md) for data
-formats, transform conventions, CLI examples and provenance.
-
-## Data Layout Expectations
-
-- `affine`:
-  - separate CT/US image and mask directories (TRUSTED naming convention).
-  - examples: `{patient}{side}_imgCT.nii.gz`, `{patient}{side}_imgUS.nii.gz`, `{patient}{side}_seg.nii.gz`, `{patient}{side}_maskUS.nii.gz`.
-- `pca_icp`:
-  - `--base_dir/CT_masks` and `--base_dir/US_masks`.
-  - case ids parsed as `(\d+[LR])_` from filenames.
-- `landmark_registration`:
-  - per-case MNI `.tag` paths in JSON manifest.
-  - optional image paths for LC2 calculation.
-
-## Outputs By Mode
-
-- `affine`:
-  - SDMs: `{key}_imgCT_sdm.nii.gz`, `{key}_imgUS_sdm.nii.gz`
-  - aligned image: `{key}_US_aligned_to_CT.nii.gz`
-  - transforms: `{key}_US_to_CT_affine.tfm`, `{key}_CT_to_US_affine.tfm`
-- `pca_icp`:
-  - per-case JSON reports with `pca_matrix`, `icp_matrix`, `final_matrix`, `resample_matrix`, Dice, diagnostics
-  - optional `.tfm` exports and optional resampled NIfTI outputs
-- `landmark_registration`:
-  - `out_dir/matrices/*.txt` (4x4 moving->fixed matrix)
-  - `out_dir/reports/*_landmark_report.json`
-  - `out_dir/landmark_registration_summary.json`
-
-## Transform Conventions (Important)
-
-- `affine`: transform files follow Slicer/ITK parent-child naming conventions; file names can appear opposite to intuitive "direction". See `affine/REGISTRATION_README.md` transform section.
-- `pca_icp`: homogeneous column-vector convention (`p_out_h = T @ p_in_h`). `final_matrix` is registration output; `resample_matrix` may differ depending on `--geometry_mode`.
-- `landmark_registration`: homogeneous column-vector convention with explicit moving->fixed mapping:
-  - `p_fixed_h = T_moving_to_fixed @ p_moving_h`
-
-## Troubleshooting Highlights
-
-- `pca_icp`: run module style from repo root (`python -m pca_icp.run_pca_icp_registration`) to avoid `types` import shadowing errors.
-- `pca_icp` on managed Windows: VTK DLL loading can fail under AppLocker/application control policy.
-- `landmark_registration`: LC2 is optional and skipped (with warning/status in report) if image paths are empty, missing, or invalid.
-- `affine`: current docs reference `utils/...` script paths, while this checkout stores scripts under `affine/...`; if you see import path issues in affine scripts, consult `affine/REGISTRATION_README.md` and adjust invocation/environment accordingly.
-
-## Detailed Documentation
-
-- [Affine registration guide](affine/REGISTRATION_README.md)
-- [PCA + ICP registration guide](pca_icp/REGISTRATION_README.md)
-- [Landmark registration guide](landmark_registration/REGISTRATION_README.md)
+The run takes about 5 s per case. Details are in [kidney/README.md](kidney/README.md).

@@ -1,0 +1,29 @@
+{
+  "registration": {
+    "preset": "robust",
+    "surface_points": 4000,
+    "icp_points": 2000,
+    "icp_max_iterations": 50,
+    "icp_tolerance": 0.0001,
+    "same_pose_degrees": 5.0,
+    "same_pose_mm": 3.0,
+    "prior_min_angle_degrees": 0.0,
+    "final_scaling": "anisotropic",
+    "scaling_iterations": 60,
+    "scale_min": 0.8,
+    "scale_max": 1.25,
+    "seed": 0
+  },
+  "use_field_of_view": false,
+  "probe_prior": {
+    "mode": "rule",
+    "rule_direction_left": [
+      -1.0,
+      0.0,
+      0.0
+    ],
+    "concentration": 4.0,
+    "min_examples": 10,
+    "note": "Direction of the US probe axis (US RAS +y) in CT, for a left kidney; right kidneys are mirrored (x -> -x). mode: rule (probe on the kidney's own flank), self (learned from the unambiguous cases of the dataset, no landmarks), learned (directions from --prior-file), leave-one-out (landmarks, evaluation only) or none. concentration: kernel width of learned priors (4 ~ 30 degrees). min_examples: self falls back to rule below this many unambiguous cases."
+  }
+}
