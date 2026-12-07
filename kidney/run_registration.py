@@ -3,12 +3,20 @@
 
 For each case writes, in --out-dir:
   {case}_CT_to_US.tfm             Slicer transform: put the CT (image, mask, landmarks) under it
+                                  (affine if final scaling is on, rigid otherwise)
+  {case}_CT_to_US_rigid.tfm       the rigid pose before final scaling (only written when scaling is on)
   {case}_ldkCT_in_US.txt          CT landmarks mapped into US space (RAS, same format as the input)
   {case}_ldkCT_in_US.mrk.json     the same points as a Slicer point list
   {case}_report.json              selected pose, candidate costs, ambiguity flag, TRE
   {case}_imgCT_in_US.nii.gz       CT image resampled on the US grid (unless --no-resample)
   {case}_maskCT_in_US.nii.gz      CT mask resampled on the US grid (unless --no-resample)
 and summary.csv with one row per case.
+
+Method (--method, default: the "preset" in the parameters file):
+  simple   plain PCA + ICP: 4 PCA sign flips, ICP on all points, lowest surface distance wins, no prior
+  robust   long-axis roll candidates, trimmed ICP, probe-direction prior, final untrimmed + symmetric passes
+Final scaling (--scaling, default: final_scaling in the parameters file, "anisotropic" for the kidney):
+  none | isotropic | long_axis | anisotropic (A-ICP, one scale per principal axis, bounds 0.8-1.25)
 
 Probe-direction prior (--prior), used only to choose between poses that fit the shape equally well:
   rule           fixed anatomical rule from the parameters file (probe on the kidney's flank)
@@ -28,6 +36,7 @@ Example (from the repository root):
 
 import argparse
 import csv
+import dataclasses
 import json
 import logging
 import sys
@@ -36,7 +45,8 @@ from pathlib import Path
 
 import numpy as np
 
-from globalreg import RegistrationParameters, register_masks
+from globalreg import PRESETS, RegistrationParameters, register_masks
+from globalreg.icp import SCALING_MODES
 from globalreg.cost import FieldOfView
 from globalreg.io import (read_landmarks_txt, read_mask, to_jsonable, write_landmarks_txt, write_markups_json,
                           write_slicer_transform)
@@ -104,11 +114,15 @@ def write_case(case, result, parameters, out_dir, resample=True, tre_landmarks=(
     """
     ct_to_us = result.transform
     write_slicer_transform(out_dir / f"{case.case_id}_CT_to_US.tfm", ct_to_us)
+    if result.scaling is not None:
+        write_slicer_transform(out_dir / f"{case.case_id}_CT_to_US_rigid.tfm", result.rigid_transform)
     row = {"case": case.case_id, "side": case.side, "selected": result.selected.name,
            "cost_mm": round(result.selected.cost_mm, 3), "tied_poses": result.tied_poses,
            "ambiguous": result.ambiguous, "cost_margin": round(result.cost_margin, 4),
            "prior_score": None if result.selected.prior_score is None else round(result.selected.prior_score, 3),
            "seconds": round(result.seconds, 2)}
+    if result.scaling is not None:
+        row.update(scaling=result.scaling["mode"], scales=" ".join(f"{s:.3f}" for s in result.scaling["scales"]))
 
     report = result.to_dict()
     if case.ct_landmarks.is_file():
@@ -124,6 +138,10 @@ def write_case(case, result, parameters, out_dir, resample=True, tre_landmarks=(
             row.update(tre_mean_mm=round(float(errors.mean()), 3), tre_max_mm=round(float(errors.max()), 3),
                        rigid_floor_mm=round(float(floor.mean()), 3))
             report["tre_mm"] = errors.tolist()
+            if result.scaling is not None:
+                rigid_errors = target_registration_errors(result.rigid_transform, ct_landmarks, us_landmarks)
+                row["tre_before_scaling_mm"] = round(float(rigid_errors.mean()), 3)
+                report["tre_before_scaling_mm"] = rigid_errors.tolist()
             report["landmark_rigid_floor_mm"] = float(floor.mean())
             if tre_landmarks:
                 subset = [i - 1 for i in tre_landmarks]
@@ -212,6 +230,10 @@ def main(argv=None):
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--parameters", type=Path, default=DEFAULT_PARAMETERS)
+    parser.add_argument("--method", choices=sorted(PRESETS),
+                        help="simple (plain PCA + ICP) or robust (default: the preset in the parameters file)")
+    parser.add_argument("--scaling", choices=SCALING_MODES,
+                        help="Final scaling after the rigid pose (default: final_scaling in the parameters file)")
     parser.add_argument("--cases", nargs="*", help="Case ids to run (default: all with CT and US masks)")
     parser.add_argument("--exclude", nargs="*", default=[], help="Case ids to skip")
     parser.add_argument("--prior", choices=PRIOR_MODES, help="Probe-direction prior (default: parameters file)")
@@ -226,7 +248,8 @@ def main(argv=None):
                         help="Restrict the cost to the US fan mask (default: as in the parameters file)")
     parser.add_argument("--no-resample", action="store_true", help="Only write transforms and landmarks")
     parser.add_argument("--split", type=Path,
-                        help="JSON file {\"train\": [...], \"test\": [...]} of case ids; TRE is summarized per split")
+                        help="JSON file {\"train\": [...], \"val\": [...], \"test\": [...]} of case ids; TRE is summarized "
+                             "per split (e.g. kidney/trusted_split.json)")
     parser.add_argument("--tre-landmarks", type=int, nargs="*", default=[3, 4, 5],
                         help="1-based landmark numbers for an additional subset TRE (default: 3 4 5 = lateral "
                              "cortical border, superior pole, inferior pole); pass no numbers to skip")
@@ -235,9 +258,17 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     parameters, prior_settings, use_field_of_view = load_settings(args.parameters)
+    if args.method:
+        parameters = RegistrationParameters.from_preset(args.method, final_scaling=parameters.final_scaling,
+                                                        scale_min=parameters.scale_min, scale_max=parameters.scale_max)
+    if args.scaling:
+        parameters = dataclasses.replace(parameters, final_scaling=args.scaling)
     prior_settings.update(tie_tolerance=parameters.tie_tolerance,
                           prior_min_angle_degrees=parameters.prior_min_angle_degrees)
     mode = args.prior or prior_settings["mode"]
+    if parameters.tie_tolerance == 0 and mode != "none":
+        logger.info("No tied poses with tie_tolerance 0 (simple method): prior not used")
+        mode = "none"
     if mode not in PRIOR_MODES:
         parser.error(f"Unknown prior mode in parameters file: {mode}")
     if mode == "learned" and not args.prior_file:
@@ -245,6 +276,7 @@ def main(argv=None):
     if args.field_of_view is not None:
         use_field_of_view = args.field_of_view
     split = json.loads(args.split.read_text(encoding="utf-8")) if args.split else {}
+    split = {name: ids for name, ids in split.items() if isinstance(ids, list)}  # skip e.g. a "note" entry
     cases = find_cases(args.data_root, args.cases, args.exclude)
     if not cases:
         logger.error("No cases found under %s", args.data_root)
@@ -289,7 +321,7 @@ def main(argv=None):
     (args.out_dir / "run_settings.json").write_text(json.dumps(to_jsonable({
         "data_root": str(args.data_root), "prior": mode, "prior_settings": prior_settings,
         "prior_file": str(args.prior_file) if args.prior_file else None, "prior_examples": len(examples),
-        "split": split, "use_field_of_view": use_field_of_view, "excluded": args.exclude,
+        "split": split, "use_field_of_view": use_field_of_view, "method": args.method, "excluded": args.exclude,
         "parameters": parameters.to_dict()}), indent=2), encoding="utf-8")
 
     for name in ["all", *split]:

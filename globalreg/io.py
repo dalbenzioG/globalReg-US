@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .transforms import RAS_TO_LPS, invert_rigid
+from .transforms import RAS_TO_LPS, invert_transform
 
 MARKUPS_SCHEMA = ("https://raw.githubusercontent.com/slicer/slicer/main/Modules/Loadable/Markups/"
                   "Resources/Schema/markups-schema-v1.0.3.json#")
@@ -59,7 +59,7 @@ def write_slicer_transform(path, moving_to_fixed_ras):
     """
     import SimpleITK as sitk
 
-    fixed_to_moving_lps = RAS_TO_LPS @ invert_rigid(np.asarray(moving_to_fixed_ras, dtype=float)) @ RAS_TO_LPS
+    fixed_to_moving_lps = RAS_TO_LPS @ invert_transform(np.asarray(moving_to_fixed_ras, dtype=float)) @ RAS_TO_LPS
     transform = sitk.AffineTransform(3)
     transform.SetMatrix(fixed_to_moving_lps[:3, :3].ravel().tolist())
     transform.SetTranslation(fixed_to_moving_lps[:3, 3].tolist())
@@ -78,7 +78,7 @@ def read_slicer_transform(path):
     fixed_to_moving_lps[:3, :3] = np.reshape(affine.GetMatrix(), (3, 3))
     center = np.asarray(affine.GetCenter())
     fixed_to_moving_lps[:3, 3] = np.asarray(affine.GetTranslation()) + center - fixed_to_moving_lps[:3, :3] @ center
-    return invert_rigid(RAS_TO_LPS @ fixed_to_moving_lps @ RAS_TO_LPS)
+    return invert_transform(RAS_TO_LPS @ fixed_to_moving_lps @ RAS_TO_LPS)
 
 
 def to_jsonable(value):

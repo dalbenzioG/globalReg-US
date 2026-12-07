@@ -11,13 +11,13 @@ from pathlib import Path
 import numpy as np
 
 from globalreg import RegistrationParameters, register_masks
-from globalreg.icp import symmetric_point_to_point_icp, trimmed_point_to_plane_icp
+from globalreg.icp import scaled_symmetric_icp, symmetric_point_to_point_icp, trimmed_point_to_plane_icp
 from globalreg.io import read_slicer_transform, write_markups_json, write_slicer_transform
 from globalreg.landmarks import rigid_fit, target_registration_errors
 from globalreg.priors import AxisDirectionPrior, LearnedDirectionPrior, MinimumRotationPrior, prior_from_dict
 from globalreg.surface import surface_from_mask
-from globalreg.transforms import (apply_transform, invert_rigid, is_rigid, make_transform, rotation_about_axis,
-                                  rotation_angle_deg)
+from globalreg.transforms import (apply_transform, invert_rigid, invert_transform, is_rigid, make_transform,
+                                  rotation_about_axis, rotation_angle_deg)
 
 SPACING_MM = 1.5
 
@@ -95,6 +95,34 @@ class SurfaceAndIcpTests(unittest.TestCase):
         self.assertLess(after, 0.5 * before)
 
 
+    def test_scaled_icp_recovers_per_axis_scale(self):
+        surface = surface_from_mask(organ_mask(), grid(), max_points=3000)
+        center = surface.points.mean(axis=0)
+        # Fixed organ = moving organ stretched 12% along its long axis (RAS x here) and shrunk 8% along z.
+        stretch = make_transform(np.diag([1.12, 1.0, 0.92]), center - np.diag([1.12, 1.0, 0.92]) @ center)
+        fixed_points = apply_transform(stretch, surface.points)
+        result = scaled_symmetric_icp(surface.points, fixed_points, np.eye(4), "anisotropic", max_iterations=100)
+        scale_by_ras_axis = {int(np.argmax(np.abs(axis))): s for axis, s in zip(result.axes.T, result.scales)}
+        self.assertAlmostEqual(scale_by_ras_axis[0], 1.12, delta=0.02)
+        self.assertAlmostEqual(scale_by_ras_axis[2], 0.92, delta=0.02)
+        self.assertLess(target_registration_errors(result.transform, surface.points, fixed_points).mean(), 0.5)
+        # Isotropic mode finds one scale; bounds are respected.
+        iso = scaled_symmetric_icp(surface.points, fixed_points, np.eye(4), "isotropic", scale_bounds=(0.95, 1.05))
+        self.assertTrue(np.allclose(iso.scales, iso.scales[0]) and 0.95 <= iso.scales[0] <= 1.05)
+
+    def test_affine_inverse_and_transform_file(self):
+        affine = make_transform(rotation_about_axis([1, 0, 1], 0.4) @ np.diag([1.1, 0.9, 1.0]), [3.0, 1.0, -2.0])
+        np.testing.assert_allclose(invert_transform(affine) @ affine, np.eye(4), atol=1e-12)
+        try:
+            import SimpleITK  # noqa: F401
+        except ImportError:
+            self.skipTest("SimpleITK not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "affine.tfm"
+            write_slicer_transform(path, affine)
+            np.testing.assert_allclose(read_slicer_transform(path), affine, atol=1e-9)
+
+
 class RegistrationTests(unittest.TestCase):
     parameters = RegistrationParameters(surface_points=2000, icp_points=1000)
 
@@ -128,10 +156,69 @@ class RegistrationTests(unittest.TestCase):
         self.assertLess(rotation_angle_deg(result.transform @ invert_rigid(truth)), 5.0)
         self.assertIsInstance(prior_from_dict(prior.to_dict()), LearnedDirectionPrior)
 
+    def test_presets_and_final_scaling(self):
+        truth = make_transform(rotation_about_axis([1, 1, 0], np.radians(20)), [3.0, -2.0, 1.0])
+        moving = moved_mask(organ_mask(with_bump=True), truth)
+        simple = RegistrationParameters.from_preset("simple", surface_points=2000, icp_points=1000)
+        self.assertEqual(simple.candidate_strategy, "pca_sign_flips")
+        result = register_masks(moving, grid(), organ_mask(with_bump=True), grid(), simple)
+        self.assertEqual(len(result.candidates), 4)
+        self.assertLess(rotation_angle_deg(result.transform @ invert_rigid(truth)), 5.0)
+        # Robust preset with A-ICP: the output is affine, the rigid pose is kept, a prior re-selection keeps scaling.
+        robust = RegistrationParameters.from_dict({"preset": "robust", "surface_points": 2000, "icp_points": 1000,
+                                                   "final_scaling": "anisotropic"})
+        result = register_masks(moving, grid(), organ_mask(with_bump=True), grid(), robust)
+        self.assertIsNotNone(result.scaling)
+        self.assertTrue(is_rigid(result.rigid_transform))
+        self.assertEqual(len(result.scaling["scales"]), 3)
+        reselected = result.with_prior(MinimumRotationPrior(), robust.tie_tolerance)
+        self.assertEqual(reselected.scaling["mode"], "anisotropic")
+        self.assertLess(rotation_angle_deg(result.rigid_transform @ invert_rigid(truth)), 5.0)
+        with self.assertRaises(ValueError):
+            RegistrationParameters(final_scaling="shear")
+
     def test_minimum_rotation_prior(self):
         prior = MinimumRotationPrior()
         self.assertAlmostEqual(prior.score(np.eye(4)), 1.0)
         self.assertAlmostEqual(prior.score(make_transform(rotation_about_axis([0, 0, 1], np.pi), [0, 0, 0])), -1.0)
+
+
+class BatchAndExportTests(unittest.TestCase):
+    def test_batch_manifest_and_monai_export(self):
+        try:
+            import nibabel as nib
+            import SimpleITK  # noqa: F401
+        except ImportError:
+            self.skipTest("nibabel/SimpleITK not installed")
+        from globalreg import batch
+
+        truth = make_transform(rotation_about_axis([0, 0, 1], np.radians(15)), [2.0, -1.0, 0.0])
+        fixed = organ_mask(with_bump=True).astype(np.uint8)
+        moving = moved_mask(organ_mask(with_bump=True), truth).astype(np.uint8)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, array in (("mov_mask", moving), ("fix_mask", fixed), ("mov_img", moving * 100.0),
+                                ("fix_img", fixed * 50.0)):
+                nib.save(nib.Nifti1Image(array, grid()), str(root / f"{name}.nii.gz"))
+            fixed_points = np.array([[10.0, 0.0, 0.0], [-10.0, 5.0, 2.0]])
+            np.savetxt(root / "fix_ldk.txt", fixed_points)
+            np.savetxt(root / "mov_ldk.txt", apply_transform(invert_rigid(truth), fixed_points))
+            (root / "pairs.csv").write_text(
+                "case,moving_mask,fixed_mask,moving_image,fixed_image,moving_landmarks,fixed_landmarks\n"
+                "C1,mov_mask.nii.gz,fix_mask.nii.gz,mov_img.nii.gz,fix_img.nii.gz,mov_ldk.txt,fix_ldk.txt\n")
+            (root / "split.json").write_text(json.dumps({"train": [], "test": ["C1"]}))
+            (root / "params.json").write_text(json.dumps({"registration": {
+                "preset": "robust", "surface_points": 2000, "icp_points": 1000, "final_scaling": "isotropic"}}))
+            code = batch.main(["--manifest", str(root / "pairs.csv"), "--out-dir", str(root / "out"),
+                               "--parameters", str(root / "params.json"), "--monai-dir", str(root / "monai"),
+                               "--split", str(root / "split.json"), "--workers", "1"])
+            self.assertEqual(code, 0)
+            report = json.loads((root / "out" / "C1_report.json").read_text())
+            self.assertLess(np.mean(report["tre_mm"]), 1.5)
+            labels = nib.load(str(root / "monai" / "test" / "moving_labels" / "C1.nii.gz"))
+            self.assertEqual(labels.shape, fixed.shape + (3,))  # mask + 2 landmark spheres
+            for folder_name in ("moving_images", "fixed_images", "fixed_labels"):
+                self.assertTrue((root / "monai" / "test" / folder_name / "C1.nii.gz").is_file())
 
 
 class SlicerFileTests(unittest.TestCase):

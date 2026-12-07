@@ -1,8 +1,29 @@
 # Kidney CT -> US global registration (TRUSTED)
 
-Rigid initial alignment of the CT kidney mask (moving) to the US kidney mask
-(fixed), built on [`globalreg`](../globalreg/README.md). Landmarks are used only
-for evaluation.
+This aligns the CT kidney (moving) to the US kidney (fixed) from their masks, using the shared
+[`globalreg`](../globalreg/README.md) method. Landmarks are used only for evaluation.
+
+Default (`parameters.json`): the `robust` method followed by per-axis scaling (A-ICP).
+
+## Data
+
+TRUSTED preprocessed release (`preprocessed_350_0p625mm`):
+
+```text
+CT/images/{case}_imgCT.nii.gz   CT/masks/{case}_maskCT.nii.gz   CT/landmarks/{case}_ldkCT.txt
+US/images/{case}_imgUS.nii.gz   US/masks/{case}_maskUS.nii.gz   US/landmarks/{case}_ldkUS.txt
+```
+
+Landmarks are 7 RAS points per case. Landmarks 3, 4 and 5 are the paper subset: lateral cortical
+border, superior pole and inferior pole. Cases 314L, 329L, 794R, 466L and 283L are excluded because
+their US landmarks lie off the kidney mask. That leaves 54 cases.
+
+`trusted_split.json` holds the deformable-registration split:
+- test: the 6 TRUSTED_reg test cases (206L, 258R, 348L, 371R, 641R, 721L);
+- val: 5 cases drawn at random with seed 0;
+- train: the remaining 43.
+
+The global step itself is not trained, so it runs the same way on every case.
 
 ## Run
 
@@ -11,81 +32,77 @@ From the repository root:
 ```bash
 python -m kidney.run_registration \
   --data-root C:/Users/gabridal/Documents/TRUSTED_dataset/preprocessed_350_0p625mm \
-  --out-dir   C:/Users/gabridal/Documents/TRUSTED_dataset/global_registration_ct_to_us \
-  --exclude 314L 329L 794R 466L 283L --workers 8
+  --out-dir   C:/Users/gabridal/Documents/TRUSTED_dataset/global_registration_ct_to_us_aicp \
+  --exclude 314L 329L 794R 466L 283L --split kidney/trusted_split.json --workers 6
+
+python -m kidney.export_multireg \
+  --run-dir   C:/Users/gabridal/Documents/TRUSTED_dataset/global_registration_ct_to_us_aicp \
+  --data-root C:/Users/gabridal/Documents/TRUSTED_dataset/preprocessed_350_0p625mm \
+  --out-dir   C:/Users/gabridal/Documents/TRUSTED_dataset/multireg_monai_kidney_aicp
 ```
 
-`--exclude` skips cases whose original US landmarks are off the kidney mask.
-Use `--no-resample` to only write transforms and landmarks, and `--prior` to
-choose the orientation prior (below).
+| Option | Use |
+| --- | --- |
+| `--method simple` | Plain PCA + ICP (4 sign flips, no prior) |
+| `--method robust` | Default |
+| `--scaling none` | Rigid only |
+| `--scaling isotropic` / `long_axis` / `anisotropic` | Final scaling; the default is `anisotropic` |
+| `--prior rule` / `self` / `learned` / `leave-one-out` / `none` | Beam-direction prior (see below) |
+| `--tre-landmarks 3 4 5` | Landmarks for the subset TRE (default 3 4 5) |
+| `--no-resample` | Write only transforms and landmarks |
 
 ## Outputs (per case)
 
 | File | Content |
 | --- | --- |
-| `{case}_CT_to_US.tfm` | Rigid transform for 3D Slicer: put the CT image, segmentation or landmarks under it to align them with the US |
-| `{case}_ldkCT_in_US.txt` | CT landmarks mapped into US space, RAS, same format as the input `.txt` |
-| `{case}_ldkCT_in_US.mrk.json` | Same points as a Slicer point list |
-| `{case}_imgCT_in_US.nii.gz` | CT image resampled on the US grid (linear, background -1024) |
-| `{case}_maskCT_in_US.nii.gz` | CT mask resampled on the US grid (nearest neighbour) |
-| `{case}_report.json` | Selected pose, all distinct poses with cost and prior score, ambiguity flag, TRE |
+| `{case}_CT_to_US.tfm` | Final transform for 3D Slicer (affine when scaling is on): put the CT image, segmentation or landmarks under it |
+| `{case}_CT_to_US_rigid.tfm` | Rigid pose before scaling |
+| `{case}_ldkCT_in_US.txt` / `.mrk.json` | CT landmarks in US space (RAS text, and a Slicer point list) |
+| `{case}_imgCT_in_US.nii.gz` | CT image on the US grid (linear interpolation, background -1024) |
+| `{case}_maskCT_in_US.nii.gz` | CT mask on the US grid (nearest neighbour) |
+| `{case}_report.json` | Selected pose, all distinct poses, scales, TRE before and after scaling |
 
-`summary.csv` has one row per case: TRE (mean, max), the landmark rigid floor,
-`tied_poses` and `ambiguous` (the shape alone could not decide), cost margin
-and run time.
+`summary.csv` has one row per case:
+- TRE: `tre_mean_mm` (7 landmarks), `tre_subset_mean_mm` (3), `tre_before_scaling_mm`;
+- `rigid_floor_mm`: the best rigid fit to the landmarks;
+- `scales`: along the long, middle and short axes;
+- `tied_poses`, `ambiguous`, and `split`.
 
-## Orientation prior (which way the beam points)
+The multiReg-MONAI dataset is described in the [main README](../README.md#monai-dataset-for-deformable-registration).
+Its label channel 0 is the kidney and channels 1-7 are landmarks 1-7. The paper subset is channels 3-5.
 
-A kidney is close to symmetric under a 180 degree flip, so the correct and the
-flipped pose fit the surfaces almost equally well (1-3% cost difference). When
-poses are tied within 5%, a prior on the direction of the US beam axis (US RAS
-+y, towards the probe) in CT chooses. `--prior` (default: `probe_prior.mode` in
-`parameters.json`):
+## Beam-direction prior
 
-| Mode | What it knows | Needs |
+A kidney is nearly symmetric under a 180 degree flip, so a correct pose and a flipped pose can fit
+the masks equally well (within 1-3%). When poses are tied within 5%, the direction of the US beam
+axis (US RAS +y) in CT decides.
+
+| `--prior` | What it uses |
+| --- | --- |
+| `rule` (default) | The probe is on the kidney's own flank, so the beam points laterally in CT |
+| `self` | Learns the direction from the cases the shape alone decides. No landmarks needed. |
+| `learned` | Directions saved from another dataset with `--save-prior`, read with `--prior-file` |
+| `leave-one-out` | Learns from the landmarks of all other cases (evaluation only) |
+| `none` | Shape only |
+
+Learned priors keep every example direction, so a dataset scanned from another position, such as
+the back, needs no code change. If one dataset mixes probe positions, pass `--probe-positions`.
+
+## Results (54 cases, latest version: robust + A-ICP)
+
+Mean TRE in mm:
+
+| Cases | 7 landmarks | 3 landmarks (paper subset) |
 | --- | --- | --- |
-| `rule` (default) | The probe is on the kidney's own flank: the beam axis points laterally in CT (RAS -x for a left kidney, +x for a right one) | nothing |
-| `self` | Learned from the same dataset: the beam directions of the cases the shape alone decides (35 of 54 here) are used for the ambiguous ones | nothing, at least `min_examples` unambiguous cases |
-| `learned` | Beam directions saved from another dataset with `--save-prior` | `--prior-file` |
-| `leave-one-out` | Learned from the landmarks of all other cases | landmarks (evaluation only) |
-| `none` | Shape only | |
+| All 54 | 6.85 | 7.28 |
+| 53, without 510R | 5.98 | 5.93 |
+| Test (6) | 5.24 | 4.66 |
 
-Learned priors keep every example direction (a kernel density on the sphere,
-`concentration` 4 is about 30 degrees wide), so a dataset scanned from another
-position, e.g. from the back, needs no code change: `self` learns it. If one
-dataset mixes positions for the same side, pass `--probe-positions` (a JSON
-`{case_id: label}`), because the beam direction alone cannot tell a flipped
-kidney from one scanned from another position. Directions are pooled across
-sides by mirroring right kidneys (x -> -x).
-`trusted_probe_directions.json` holds the 54 TRUSTED directions (from landmarks)
-for `--prior learned` on a new dataset.
-
-## Results (54 cases, 2026-12-07)
-
-TRE in mm (mean, median in brackets) after global alignment. "7" = all 7
-landmarks; "3" = the paper's subset (landmark 3 lateral cortical border, 4
-superior pole, 5 inferior pole; `--tre-landmarks`, `tre_subset_*` in
-`summary.csv`). Test = 206L, 258R, 348L, 371R, 641R, 721L (reporting only; the
-method is not trained).
-
-| Cases | Landmarks | Original `pca_icp` | `globalreg` | Rigid fit to landmarks (lower bound) |
-| --- | --- | --- | --- | --- |
-| All 54 | 7 | 10.89 (6.91) | 7.82 (6.97) | 4.48 (4.16) |
-| All 54 | 3 | 13.10 (7.28) | 8.63 (7.12) | 4.76 (3.87) |
-| 53 without 510R | 7 | 10.12 (6.88) | 6.99 (6.97) | 4.44 (4.16) |
-| 53 without 510R | 3 | 11.89 (7.16) | 7.34 (7.11) | 4.70 (3.80) |
-| Test 6 | 7 | 16.81 (6.33) | 6.36 (6.34) | 4.21 (4.22) |
-| Test 6 | 3 | 20.93 (6.68) | 6.72 (6.65) | 4.60 (4.76) |
-
-Cases above 20 mm: original 4, `globalreg` 1 (510R). About 6 s per case
-(original 33-38 s). The prior modes (`rule`, `self`, `leave-one-out`) give the
-same poses on TRUSTED; `--prior none` flips 8 kidneys.
-
-The shape was ambiguous in 19 of 54 cases. 510R is still flipped: the wrong
-pose points the beam laterally and the right one posterolaterally, both common
-in this dataset, so no beam-direction prior can choose; it is reported with
-`ambiguous = True`. The remaining errors of the other cases are mostly a 10-30
-degree roll about the kidney's long axis; at the landmark-based pose the CT and
-US masks fit worse than at the estimated one, so the masks alone cannot remove
-it. Reproduce the original-method column with
-`python -m kidney.benchmark_legacy --data-root ... --out-dir ...`.
+- Run time is about 5 s per case.
+- 510R is still flipped. Its wrong and right poses both point the beam in common directions, so it is
+  reported with `ambiguous = True`.
+- The median scales are 1.00, 0.92 and 0.97 along the long, middle and short axes. The US kidney
+  masks are about 9% smaller than the CT masks.
+- 5 of the 54 cases reach a scale bound (0.8 or 1.25).
+- Use `--scaling none` for a strictly rigid result.
+- `python -m kidney.benchmark_legacy` reproduces the original `pca_icp` method for comparison.

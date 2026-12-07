@@ -1,4 +1,4 @@
-"""Small helpers for 4x4 rigid transforms (column-vector convention, RAS)."""
+"""Small helpers for 4x4 rigid (and affine) transforms (column-vector convention, RAS)."""
 
 import numpy as np
 
@@ -22,6 +22,14 @@ def apply_transform(transform, points):
 def invert_rigid(transform):
     rotation = transform[:3, :3]
     return make_transform(rotation.T, -rotation.T @ transform[:3, 3])
+
+
+def invert_transform(transform):
+    """Inverse of any invertible 4x4 transform (rigid or affine, e.g. after final scaling)."""
+    transform = np.asarray(transform, dtype=float)
+    if is_rigid(transform, tolerance=1e-9):
+        return invert_rigid(transform)
+    return np.linalg.inv(transform)
 
 
 def rotation_about_axis(axis, angle_rad):

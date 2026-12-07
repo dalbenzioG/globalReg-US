@@ -85,3 +85,78 @@ def _kabsch(source, target):
     correction = np.diag([1.0, 1.0, np.sign(np.linalg.det(u @ vt))])
     rotation = u @ correction @ vt
     return make_transform(rotation, target_center - rotation @ source_center)
+
+
+SCALING_MODES = ("none", "isotropic", "long_axis", "anisotropic")
+
+
+@dataclass
+class ScaledIcpResult:
+    transform: np.ndarray
+    """Moving -> fixed 4x4 affine: rotation times scaling along the moving principal axes, plus translation."""
+    scales: np.ndarray
+    """Scale along each moving principal axis (longest first)."""
+    axes: np.ndarray
+    """Moving principal axes (columns, longest first) along which the scales apply."""
+    iterations: int
+    converged: bool
+
+
+def scaled_symmetric_icp(moving_points, fixed_points, initial_transform, mode="anisotropic", max_iterations=60,
+                         scale_bounds=(0.8, 1.25), tolerance=1e-4, inner_iterations=3):
+    """Symmetric ICP that also estimates a scale, starting from a rigid pose.
+
+    Model: p_fixed = R A S A^T (p_moving - c) + t, with c the moving centroid, A its principal axes
+    and S = diag(s_long, s_mid, s_short).
+
+    - isotropic:   one scale (scaled ICP, Zinsser et al. 2005; Du et al. 2010)
+    - long_axis:   scale along the longest axis only
+    - anisotropic: one scale per principal axis (anisotropic-scaled ICP, A-ICP, Chen et al. 2015)
+
+    Correspondences are closest points in both directions, as in symmetric_point_to_point_icp. For a
+    fixed set of correspondences, R/t (Kabsch on the scaled points) and the scales (closed-form least
+    squares per axis) are alternated inner_iterations times. Scales are clipped to scale_bounds, which
+    keeps a poor segmentation from shrinking or stretching the organ without limit.
+    """
+    if mode not in SCALING_MODES or mode == "none":
+        raise ValueError(f"mode must be one of {SCALING_MODES[1:]}, got {mode!r}")
+    low, high = scale_bounds
+    moving_points = np.asarray(moving_points, dtype=float)
+    fixed_points = np.asarray(fixed_points, dtype=float)
+    center = moving_points.mean(axis=0)
+    axes = np.linalg.svd(moving_points - center, full_matrices=False)[2].T
+    if np.linalg.det(axes) < 0:
+        axes[:, 2] *= -1.0
+    initial_transform = np.asarray(initial_transform, dtype=float)
+    rotation = initial_transform[:3, :3].copy()
+    translation = apply_transform(initial_transform, center[None])[0]  # image of the moving centroid
+    scales = np.ones(3)
+    fixed_tree = cKDTree(fixed_points)
+
+    def current():
+        linear = rotation @ axes @ np.diag(scales) @ axes.T
+        return make_transform(linear, translation - linear @ center)
+
+    for iteration in range(1, max_iterations + 1):
+        before = current()
+        moved = apply_transform(before, moving_points)
+        _, to_fixed = fixed_tree.query(moved)
+        _, to_moving = cKDTree(moved).query(fixed_points)
+        source = np.vstack([moving_points, moving_points[to_moving]])
+        target = np.vstack([fixed_points[to_fixed], fixed_points])
+        local = (source - center) @ axes  # coordinates along the moving principal axes
+        for _ in range(inner_iterations):
+            fit = _kabsch((local * scales) @ axes.T, target)
+            rotation, translation = fit[:3, :3], fit[:3, 3]
+            projected = (target - translation) @ rotation @ axes
+            if mode == "isotropic":
+                scales[:] = np.sum(local * projected) / np.sum(local * local)
+            elif mode == "long_axis":
+                scales[0] = np.sum(local[:, 0] * projected[:, 0]) / np.sum(local[:, 0] ** 2)
+            else:
+                scales[:] = np.sum(local * projected, axis=0) / np.sum(local * local, axis=0)
+            scales[:] = np.clip(scales, low, high)
+        after = current()
+        if np.linalg.norm(after[:3, :3] - before[:3, :3]) + np.linalg.norm(after[:3, 3] - before[:3, 3]) < tolerance:
+            return ScaledIcpResult(after, scales.copy(), axes, iteration, True)
+    return ScaledIcpResult(current(), scales.copy(), axes, max_iterations, False)

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .transforms import RAS_TO_LPS, invert_rigid
+from .transforms import RAS_TO_LPS, invert_transform
 
 
 def resample_to_reference(moving_path, reference_path, moving_to_fixed_ras, output_path,
@@ -16,7 +16,7 @@ def resample_to_reference(moving_path, reference_path, moving_to_fixed_ras, outp
     moving = sitk.ReadImage(str(moving_path))
     reference = sitk.ReadImage(str(reference_path))
     # ITK resampling maps output (fixed) points to input (moving) points, in LPS.
-    fixed_to_moving_lps = RAS_TO_LPS @ invert_rigid(np.asarray(moving_to_fixed_ras, dtype=float)) @ RAS_TO_LPS
+    fixed_to_moving_lps = RAS_TO_LPS @ invert_transform(np.asarray(moving_to_fixed_ras, dtype=float)) @ RAS_TO_LPS
     transform = sitk.AffineTransform(3)
     transform.SetMatrix(fixed_to_moving_lps[:3, :3].ravel().tolist())
     transform.SetTranslation(fixed_to_moving_lps[:3, 3].tolist())

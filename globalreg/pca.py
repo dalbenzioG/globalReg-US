@@ -72,11 +72,26 @@ def axis_permutation_rotations(moving_axes, fixed_axes):
     return candidates
 
 
+def pca_sign_flip_rotations(moving_axes, fixed_axes):
+    """The 4 proper rotations that map each moving PCA axis onto the same fixed axis, up to sign.
+
+    This is the candidate set of the simple PCA + ICP method: axis order is trusted, only signs vary.
+    """
+    candidates = []
+    for signs in itertools.product((1.0, -1.0), repeat=2):
+        flip = np.diag([signs[0], signs[1], signs[0] * signs[1]])
+        name = "flip" + "".join("+" if s > 0 else "-" for s in np.diag(flip))
+        candidates.append((name, fixed_axes.axes @ flip @ moving_axes.axes.T))
+    return candidates
+
+
 def candidate_rotations(moving_axes, fixed_axes, strategy="long_axis_roll", roll_steps=12):
     if strategy == "long_axis_roll":
         return long_axis_roll_rotations(moving_axes, fixed_axes, roll_steps)
     if strategy == "axis_permutations":
         return axis_permutation_rotations(moving_axes, fixed_axes)
+    if strategy == "pca_sign_flips":
+        return pca_sign_flip_rotations(moving_axes, fixed_axes)
     if strategy == "identity":
         return [("identity", np.eye(3))]
     raise ValueError(f"Unknown candidate strategy: {strategy}")

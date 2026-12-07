@@ -1,0 +1,12 @@
+{
+  "registration": {
+    "preset": "robust",
+    "candidate_strategy": "axis_permutations",
+    "surface_smoothing_mm": 0.0,
+    "final_scaling": "none",
+    "scale_min": 0.8,
+    "scale_max": 1.25
+  },
+  "prior": {"type": "minimum_rotation"},
+  "note": "Prostate MR (moving) -> TRUS (fixed) masks with the shared globalreg method. The prostate is compact, so all 24 PCA axis permutations are tried; MR and TRUS come from scanners with similar patient orientation, so among poses that fit equally well the smallest rotation wins (minimum_rotation prior). Set final_scaling to anisotropic for A-ICP. Untested on prostate data in this repository: tune on your own development cases."
+}

@@ -1,4 +1,10 @@
-"""Global rigid registration: PCA candidates -> trimmed ICP refinement -> prior-aware selection."""
+"""Global registration: PCA candidates -> trimmed ICP refinement -> prior-aware selection
+-> optional final scaling (isotropic or per-axis, A-ICP).
+
+Two presets (see PRESETS): "simple" is the plain PCA + ICP method (4 PCA sign flips, lowest
+surface distance wins, no prior); "robust" adds long-axis roll candidates, trimmed costs, a prior
+for near-symmetric organs and final untrimmed and symmetric passes. Both can end with
+final_scaling."""
 
 import dataclasses
 import json
@@ -11,7 +17,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .cost import SymmetricSurfaceDistance
-from .icp import symmetric_point_to_point_icp, trimmed_point_to_plane_icp
+from .icp import SCALING_MODES, scaled_symmetric_icp, symmetric_point_to_point_icp, trimmed_point_to_plane_icp
 from .pca import candidate_rotations, principal_axes
 from .surface import surface_from_mask
 from .transforms import invert_rigid, make_transform, pose_difference, rotation_angle_deg
@@ -28,7 +34,8 @@ class RegistrationParameters:
     surface_smoothing_mm: float = 0.0
     """Gaussian smoothing of the masks before surface extraction (0 = none)."""
     candidate_strategy: str = "long_axis_roll"
-    """'long_axis_roll' (elongated organs), 'axis_permutations' (compact organs) or 'identity'."""
+    """'long_axis_roll' (elongated organs), 'axis_permutations' (compact organs), 'pca_sign_flips'
+    (the 4 proper sign flips of the PCA frame, as in the simple PCA + ICP method) or 'identity'."""
     roll_steps: int = 12
     """Roll samples around the long axis per long-axis direction (long_axis_roll only)."""
     refine_top_k: int = 0
@@ -54,10 +61,23 @@ class RegistrationParameters:
     prior_min_angle_degrees: float = 0.0
     """The prior only chooses between tied poses that differ by more than this rotation (e.g. a flip);
     among closer tied poses the lowest cost wins. 0 lets the prior choose among all tied poses."""
+    final_scaling: str = "none"
+    """Last step on the selected pose: 'none' (rigid output), 'isotropic' (one scale), 'long_axis'
+    (scale along the longest axis) or 'anisotropic' (one scale per principal axis, A-ICP, Chen et al.
+    2015). The output is then a 9-parameter affine; the rigid pose is kept in result.rigid_transform.
+    Compensates for organs that are segmented larger/longer in one modality than in the other."""
+    scaling_iterations: int = 60
+    scale_min: float = 0.8
+    scale_max: float = 1.25
+    """Bounds on each scale factor."""
     seed: int = 0
 
     def __post_init__(self):
-        if self.candidate_strategy not in ("long_axis_roll", "axis_permutations", "identity"):
+        if self.final_scaling not in SCALING_MODES:
+            raise ValueError(f"final_scaling must be one of {SCALING_MODES}")
+        if not 0.0 < self.scale_min <= 1.0 <= self.scale_max:
+            raise ValueError("Need 0 < scale_min <= 1 <= scale_max")
+        if self.candidate_strategy not in ("long_axis_roll", "axis_permutations", "pca_sign_flips", "identity"):
             raise ValueError(f"Unknown candidate_strategy: {self.candidate_strategy}")
         if not 0.0 <= self.final_inlier_fraction <= 1.0:
             raise ValueError("final_inlier_fraction must be in [0, 1]")
@@ -69,11 +89,21 @@ class RegistrationParameters:
 
     @classmethod
     def from_dict(cls, values):
+        """Build from a dict; an optional "preset" key ("simple" or "robust") gives the starting values,
+        the other keys override them."""
+        values = dict(values)
+        preset = values.pop("preset", None)
         known = {f.name for f in dataclasses.fields(cls)}
         unknown = set(values) - known
         if unknown:
             raise ValueError(f"Unknown registration parameters: {sorted(unknown)}")
-        return cls(**values)
+        return cls(**{**(PRESETS[preset] if preset else {}), **values})
+
+    @classmethod
+    def from_preset(cls, name, **overrides):
+        if name not in PRESETS:
+            raise ValueError(f"Unknown preset {name!r}; choose from {sorted(PRESETS)}")
+        return cls.from_dict({"preset": name, **overrides})
 
     @classmethod
     def from_json(cls, path):
@@ -81,6 +111,20 @@ class RegistrationParameters:
 
     def to_dict(self):
         return dataclasses.asdict(self)
+
+
+PRESETS = {
+    # Plain PCA + ICP: align the principal axes, try the 4 sign flips, refine each with ICP on all
+    # points and keep the lowest surface distance. No prior. Fast and simple; can flip near-symmetric organs.
+    "simple": dict(candidate_strategy="pca_sign_flips", surface_smoothing_mm=0.0, icp_inlier_fraction=1.0,
+                   cost_inlier_fraction=1.0, final_inlier_fraction=0.0, final_symmetric_iterations=0,
+                   tie_tolerance=0.0),
+    # Robust method for near-symmetric organs (used for the kidney): 24 long-axis roll candidates,
+    # trimmed ICP and cost, prior among tied poses, then final untrimmed and symmetric passes.
+    "robust": dict(candidate_strategy="long_axis_roll", roll_steps=12, surface_smoothing_mm=1.0,
+                   icp_inlier_fraction=0.9, cost_inlier_fraction=0.9, final_inlier_fraction=1.0,
+                   final_symmetric_iterations=60, tie_tolerance=0.05),
+}
 
 
 @dataclass
@@ -109,7 +153,7 @@ class PoseCandidate:
 @dataclass
 class RegistrationResult:
     transform: np.ndarray
-    """Moving -> fixed, 4x4, RAS."""
+    """Moving -> fixed, 4x4, RAS. Rigid, or affine if final_scaling is on."""
     selected: PoseCandidate
     candidates: list
     distinct_poses: list
@@ -120,6 +164,15 @@ class RegistrationResult:
     """Relative cost gap between the best and the second-best distinct pose."""
     seconds: float
     diagnostics: dict = field(default_factory=dict)
+    scaling: dict = None
+    """Final scaling of the selected pose ({mode, scales, axes, iterations}), None if off."""
+    _surfaces: tuple = field(default=None, repr=False)
+    _parameters: RegistrationParameters = field(default=None, repr=False)
+
+    @property
+    def rigid_transform(self):
+        """Selected rigid pose (moving -> fixed), before any final scaling."""
+        return self.selected.output_transform
 
     @property
     def ambiguous(self):
@@ -134,12 +187,17 @@ class RegistrationResult:
         poses = [dataclasses.replace(p) for p in self.distinct_poses]
         selected, tied = _select(poses, prior, tie_tolerance, prior_min_angle_degrees)
         diagnostics = dict(self.diagnostics, prior=prior.to_dict() if hasattr(prior, "to_dict") else None)
-        return dataclasses.replace(self, transform=selected.output_transform, selected=selected, distinct_poses=poses,
-                                   tied_poses=tied, diagnostics=diagnostics)
+        transform, scaling = selected.output_transform, None
+        if self._parameters is not None and self._surfaces is not None:
+            transform, scaling = _final_scaling(selected.output_transform, *self._surfaces, self._parameters)
+        return dataclasses.replace(self, transform=transform, selected=selected, distinct_poses=poses,
+                                   tied_poses=tied, diagnostics=diagnostics, scaling=scaling)
 
     def to_dict(self):
         return {
             "transform_moving_to_fixed_ras": self.transform.tolist(),
+            "rigid_transform_moving_to_fixed_ras": self.rigid_transform.tolist(),
+            "final_scaling": self.scaling,
             "selected_candidate": self.selected.name,
             "cost_mm": self.selected.cost_mm,
             "prior_score": self.selected.prior_score,
@@ -222,8 +280,12 @@ def register_surfaces(moving, fixed, parameters=None, prior=None, field_of_view=
     best_cost = distinct[0].cost_mm
     margin = (distinct[1].cost_mm - best_cost) / best_cost if len(distinct) > 1 else np.inf
 
+    # 6. Optional final scaling of the selected pose (the prior and the pose choice stay rigid).
+    transform, scaling = _final_scaling(selected.output_transform, moving.points, fixed.points, parameters)
+
     result = RegistrationResult(
-        transform=selected.output_transform, selected=selected, candidates=candidates, distinct_poses=distinct,
+        transform=transform, scaling=scaling, _surfaces=(moving.points, fixed.points), _parameters=parameters,
+        selected=selected, candidates=candidates, distinct_poses=distinct,
         tied_poses=tied, cost_margin=float(margin), seconds=time.perf_counter() - start_time,
         diagnostics={
             "moving_pca_variances": moving_axes.variances.tolist(),
@@ -236,6 +298,17 @@ def register_surfaces(moving, fixed, parameters=None, prior=None, field_of_view=
     logger.debug("Selected %s (cost %.2f mm, %d tied poses) in %.1f s", selected.name, selected.cost_mm,
                  tied, result.seconds)
     return result
+
+
+def _final_scaling(rigid_transform, moving_points, fixed_points, parameters):
+    if parameters.final_scaling == "none":
+        return rigid_transform, None
+    scaled = scaled_symmetric_icp(moving_points, fixed_points, rigid_transform, parameters.final_scaling,
+                                  parameters.scaling_iterations, (parameters.scale_min, parameters.scale_max),
+                                  parameters.icp_tolerance)
+    return scaled.transform, {"mode": parameters.final_scaling, "scales": scaled.scales.tolist(),
+                              "axes_ras": scaled.axes.T.tolist(), "iterations": scaled.iterations,
+                              "volume_ratio": float(np.prod(scaled.scales))}
 
 
 def _select(distinct, prior, tie_tolerance, prior_min_angle_degrees=0.0):
