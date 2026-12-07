@@ -52,8 +52,12 @@ def landmark_spheres(points_ras, reference_affine, shape, radius_mm=2.0):
     return spheres
 
 
-def stacked_labels(mask_path, points_ras=None, radius_mm=2.0):
-    """Organ mask (channel 0) plus landmark spheres (channels 1..N), on the mask's own grid."""
+def stacked_labels(mask_path, points_ras=None, radius_mm=2.0, landmark_channels=None):
+    """Organ mask (channel 0) plus landmark spheres (channels 1..N), on the mask's own grid.
+
+    landmark_channels: number of landmark channels to write when points_ras is None (left empty, so
+    every case has the same channel count and training code skips them for TRE).
+    """
     import nibabel as nib
 
     mask_image = nib.load(str(mask_path))
@@ -61,11 +65,13 @@ def stacked_labels(mask_path, points_ras=None, radius_mm=2.0):
     channels = [mask[..., None]]
     if points_ras is not None and len(points_ras):
         channels.append(landmark_spheres(points_ras, mask_image.affine, mask.shape, radius_mm))
+    elif landmark_channels:
+        channels.append(np.zeros(mask.shape + (int(landmark_channels),), dtype=np.uint8))
     return nib.Nifti1Image(np.concatenate(channels, axis=-1), mask_image.affine), mask_image.affine
 
 
 def export_pair(out_dir, split, case_id, moving_image_in_fixed, fixed_image, moving_mask_in_fixed, fixed_mask,
-                moving_points_in_fixed=None, fixed_points=None, radius_mm=2.0):
+                moving_points_in_fixed=None, fixed_points=None, radius_mm=2.0, landmark_channels=None):
     """Write one case. All moving inputs must already be on the fixed grid (resampled with the transform)."""
     import nibabel as nib
     import shutil
@@ -79,7 +85,7 @@ def export_pair(out_dir, split, case_id, moving_image_in_fixed, fixed_image, mov
     shutil.copyfile(fixed_image, folders["fixed_images"] / name)
     for key, mask, points in (("moving_labels", moving_mask_in_fixed, moving_points_in_fixed),
                               ("fixed_labels", fixed_mask, fixed_points)):
-        image, _ = stacked_labels(mask, points, radius_mm)
+        image, _ = stacked_labels(mask, points, radius_mm, landmark_channels)
         image.set_data_dtype(np.uint8)
         nib.save(image, str(folders[key] / name))
     if moving_points_in_fixed is not None and fixed_points is not None:

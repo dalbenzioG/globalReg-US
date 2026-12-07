@@ -1,5 +1,5 @@
 {
- "note": "test = the TRUSTED_reg split_90_10 test cases; val = 5 cases drawn at random (seed 0) from the rest. Excluded (bad landmarks): 314L, 329L, 794R, 466L, 283L.",
+ "note": "58 of the 59 TRUSTED US/CT kidney pairs (the other CT kidneys have no US; 329L is excluded, see 'excluded'). test = the TRUSTED_reg split_90_10 test cases; val = 5 cases drawn at random (seed 0). The cases in landmarks_unreliable have US landmarks off the kidney mask in the original annotation: they are in train for their images and masks, but their landmark label channels are left empty.",
  "train": [
   "200R",
   "206R",
@@ -9,12 +9,15 @@
   "258L",
   "263L",
   "263R",
+  "283L",
+  "314L",
   "314R",
   "329R",
   "348R",
   "398R",
   "418L",
   "443R",
+  "466L",
   "466R",
   "506L",
   "506R",
@@ -39,6 +42,7 @@
   "755L",
   "755R",
   "794L",
+  "794R",
   "861L",
   "861R",
   "915L",
@@ -59,5 +63,14 @@
   "371R",
   "641R",
   "721L"
- ]
+ ],
+ "landmarks_unreliable": [
+  "283L",
+  "314L",
+  "466L",
+  "794R"
+ ],
+ "excluded": {
+  "329L": "global registration fails (TRE 59 mm): the US mask is about a third smaller than the CT mask (127 vs 190 ml, likely cut by the US field of view), so the correct pose fits 9% worse than a wrong one. Its US landmarks are also off the mask."
+ }
 }

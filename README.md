@@ -54,9 +54,10 @@ All transforms are 4x4 matrices in RAS that map moving to fixed (`p_fixed = T @ 
 
 ```bash
 python -m kidney.run_registration --data-root D:/TRUSTED/preprocessed_350_0p625mm --out-dir D:/TRUSTED/global_registration_ct_to_us_aicp \
-    --exclude 314L 329L 794R 466L 283L --split kidney/trusted_split.json --workers 6
+    --split kidney/trusted_split.json --workers 6
 python -m kidney.export_multireg --run-dir D:/TRUSTED/global_registration_ct_to_us_aicp \
     --data-root D:/TRUSTED/preprocessed_350_0p625mm --out-dir D:/TRUSTED/multireg_monai_kidney_aicp
+# Optional lower resolution: add --spacing 1.25 --size 176 and use another --out-dir
 ```
 
 Add `--method simple` for plain PCA + ICP, or `--scaling none` for a rigid result.
@@ -92,7 +93,9 @@ out/dataset.json
   per landmark, in file order, so the training code computes TRE from label centroids.
 - Files share the case name in every folder, so pairing by sorted filename works.
 - multiReg-MONAI pads or crops each volume to `--img-size` (default 128) around its centre. Check that
-  the organ and its landmarks survive the crop on your grid, or resample first.
+  the organ and its landmarks survive the crop. For the kidney, use one of these:
+  - the 1.25 mm, 176³ export with `--img-size 192` (176 is padded to 192);
+  - the native 0.625 mm, 350³ export with `--img-size 352`.
 
 ## Using another dataset (e.g. carotid)
 

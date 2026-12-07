@@ -15,13 +15,17 @@ US/images/{case}_imgUS.nii.gz   US/masks/{case}_maskUS.nii.gz   US/landmarks/{ca
 ```
 
 Landmarks are 7 RAS points per case. Landmarks 3, 4 and 5 are the paper subset: lateral cortical
-border, superior pole and inferior pole. Cases 314L, 329L, 794R, 466L and 283L are excluded because
-their US landmarks lie off the kidney mask. That leaves 54 cases.
+border, superior pole and inferior pole. TRUSTED has 59 US/CT kidney pairs; the other CT kidneys have
+no US scan. TRE is reported on 54 of them: 314L, 329L, 794R, 466L and 283L are left out of TRE because
+their US landmarks lie off the kidney mask in the original annotation.
 
-`trusted_split.json` holds the deformable-registration split:
+`trusted_split.json` holds the deformable-registration split, 58 pairs:
 - test: the 6 TRUSTED_reg test cases (206L, 258R, 348L, 371R, 641R, 721L);
 - val: 5 cases drawn at random with seed 0;
-- train: the remaining 43.
+- train: the remaining 47. 283L, 314L, 466L and 794R are included for their images and masks, with
+  empty landmark channels.
+- 329L is left out. Its US mask is about a third smaller than the CT mask (127 vs 190 ml, likely cut
+  by the US field of view), and the global registration fails on it (TRE 59 mm).
 
 The global step itself is not trained, so it runs the same way on every case.
 
@@ -33,13 +37,20 @@ From the repository root:
 python -m kidney.run_registration \
   --data-root C:/Users/gabridal/Documents/TRUSTED_dataset/preprocessed_350_0p625mm \
   --out-dir   C:/Users/gabridal/Documents/TRUSTED_dataset/global_registration_ct_to_us_aicp \
-  --exclude 314L 329L 794R 466L 283L --split kidney/trusted_split.json --workers 6
+  --split kidney/trusted_split.json --workers 6
 
 python -m kidney.export_multireg \
   --run-dir   C:/Users/gabridal/Documents/TRUSTED_dataset/global_registration_ct_to_us_aicp \
   --data-root C:/Users/gabridal/Documents/TRUSTED_dataset/preprocessed_350_0p625mm \
   --out-dir   C:/Users/gabridal/Documents/TRUSTED_dataset/multireg_monai_kidney_aicp
+
+# Lower resolution: 1.25 mm, 176^3 (a 220 mm cube centred on the US volume), resampled once from the originals
+python -m kidney.export_multireg --run-dir ... --data-root ... \
+  --out-dir C:/Users/gabridal/Documents/TRUSTED_dataset/multireg_monai_kidney_aicp_1p25mm_176 --spacing 1.25 --size 176
 ```
+
+The log's TRE summary covers every registered case. To reproduce the results below, add
+`--exclude 314L 329L 794R 466L 283L`.
 
 | Option | Use |
 | --- | --- |
