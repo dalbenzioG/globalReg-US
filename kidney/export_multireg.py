@@ -23,6 +23,7 @@ Example (from the repository root):
 """
 
 import argparse
+import csv
 import json
 import logging
 import sys
@@ -74,6 +75,9 @@ def main(argv=None):
     parser.add_argument("--split", type=Path, default=DEFAULT_SPLIT,
                         help='JSON {"train": [...], "val": [...], "test": [...], "landmarks_unreliable": [...]} '
                              "(default: kidney/trusted_split.json)")
+    parser.add_argument("--test-csv", type=Path,
+                        help="CSV with a case_id column listing the test cases; every other case of the split file "
+                             "(train, val and test) goes to train, so there is no val folder")
     parser.add_argument("--spacing", type=float, help="Resample to this isotropic spacing (mm)")
     parser.add_argument("--size", type=int, help="Grid size (voxels per side) with --spacing")
     parser.add_argument("--landmark-radius-mm", type=float, default=2.0)
@@ -86,6 +90,11 @@ def main(argv=None):
     content = json.loads(args.split.read_text(encoding="utf-8"))
     unreliable = set(content.get("landmarks_unreliable", []))
     split = {k: v for k, v in content.items() if isinstance(v, list) and k != "landmarks_unreliable"}
+    if args.test_csv:
+        with open(args.test_csv, newline="", encoding="utf-8-sig") as file:
+            test = [row["case_id"].strip() for row in csv.DictReader(file) if row.get("case_id", "").strip()]
+        cases = sorted({c for ids in split.values() for c in ids} | set(test))
+        split = {"train": [c for c in cases if c not in test], "test": test}
     jobs = [(case_id, name, args.run_dir, args.data_root, args.out_dir, args.landmark_radius_mm,
              case_id not in unreliable, args.spacing, args.size)
             for name, ids in split.items() for case_id in ids
@@ -96,6 +105,15 @@ def main(argv=None):
     with ProcessPoolExecutor(max_workers=max(1, args.workers)) as executor:
         for case_id in executor.map(export_case, jobs):
             logger.info("Exported %s", case_id)
+
+    for name in split:  # one CSV per split, columns as in the TRUSTED_reg split files
+        rows = [j[0] for j in jobs if j[1] == name]
+        with open(args.out_dir / f"{name}.csv", "w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow(["case_id", "ct_image", "ct_mask", "us_image", "us_mask"])
+            for case_id in rows:
+                writer.writerow([case_id] + [f"{name}/{folder}/{case_id}.nii.gz" for folder in
+                                             ("moving_images", "moving_labels", "fixed_images", "fixed_labels")])
 
     settings_file = args.run_dir / "run_settings.json"
     grid = (f"{args.size}^3 at {args.spacing} mm, centred on the US volume" if args.spacing
