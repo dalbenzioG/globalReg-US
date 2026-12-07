@@ -13,7 +13,6 @@ parameters, its orientation prior and its data layout.
 | `kidney/` | TRUSTED kidney CT -> US: runner, parameters, train/val/test split, multiReg-MONAI export. See [kidney/README.md](kidney/README.md) |
 | `prostate/` | Prostate MR -> TRUS with the same method. See [prostate/README.md](prostate/README.md) |
 | `tests/` | Synthetic tests for `globalreg`, no data needed |
-| `pca_icp/`, `prostate_global_registration/`, `affine/`, `landmark_registration/` | Earlier tools, kept unchanged so published results stay reproducible (see "Earlier tools" below) |
 
 ## Install
 
@@ -131,13 +130,3 @@ border, superior pole, inferior pole). Test is 206L, 258R, 348L, 371R, 641R and 
 | Test (6) | 5.24 | 4.66 |
 
 The run takes about 5 s per case. Details are in [kidney/README.md](kidney/README.md).
-
-## Earlier tools (unchanged)
-
-- `pca_icp/`: the original VTK PCA + ICP (`python -m pca_icp.run_pca_icp_registration`). Its kidney
-  results can be reproduced with `python -m kidney.benchmark_legacy`. See [its guide](pca_icp/REGISTRATION_README.md).
-- `prostate_global_registration/`: the published MuReg and TCIA prostate package. It pins its own
-  copy of `pca_icp` and has its own CI. See [its README](prostate_global_registration/README.md). New
-  prostate work should use `prostate/`.
-- `affine/`: SimpleITK signed-distance-map affine registration. See [its guide](affine/REGISTRATION_README.md).
-- `landmark_registration/`: registration from MNI `.tag` landmark pairs. See [its guide](landmark_registration/REGISTRATION_README.md).
