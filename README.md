@@ -1,5 +1,8 @@
 # Initial Registration
 
+This repository is the initial (global) registration step of our ASMUS paper, *Global to Local
+Registration: Transferring Pretrained Registration Models to CT/MR–Ultrasound via Anatomical Supervision*. If you use it, please cite that paper (see [Citation](#citation)).
+
 Global (initial) registration of organ segmentations between two modalities, e.g. CT -> US for the
 kidney and MR -> TRUS for the prostate. The result is the starting point for deformable registration
 (for example [multiReg-MONAI](https://github.com/dalbenzioG/multiReg-MONAI) or uniGradICON).
@@ -93,8 +96,8 @@ out/dataset.json
 - Files share the case name in every folder, so pairing by sorted filename works.
 - multiReg-MONAI pads or crops each volume to `--img-size` (default 128) around its centre. Check that
   the organ and its landmarks survive the crop. For the kidney, use one of these:
-  - the 1.25 mm, 176� export with `--img-size 192` (176 is padded to 192);
-  - the native 0.625 mm, 350� export with `--img-size 352`.
+  - the 1.25 mm, 176³ export with `--img-size 192` (176 is padded to 192);
+  - the native 0.625 mm, 350³ export with `--img-size 352`.
 
 ## Using another dataset (e.g. carotid)
 
@@ -129,3 +132,22 @@ border, superior pole, inferior pole).
 | 53, without 510R (still flipped) | 5.98 | 5.93 |
 
 The run takes about 5 s per case. Details are in [kidney/README.md](kidney/README.md).
+
+## Citation
+
+If you use this code, please cite our ASMUS paper:
+
+> G. d'Albenzio et al., "Global to Local Registration: Transferring Pretrained Registration Models to
+> CT/MR–Ultrasound via Anatomical Supervision", ASMUS (MICCAI Workshop), 2026.
+
+```bibtex
+@inproceedings{dAlbenzio2026GlobalToLocal,
+  title     = {Global to Local Registration: Transferring Pretrained Registration Models to {CT/MR}--Ultrasound via Anatomical Supervision},
+  author    = {d'Albenzio, Gabriella and Liu, Mengting and Ma, Shixing and Yang, Chunna and Wei, Yuhao and
+               Vasu, Shrisharanyan and Vijesh, Aniketh and Ma, Xihan and Taylor, Zachary P. and Pias, Tanmoy Sarkar and
+               Demir, Ba{\c{s}}ar and Gy{\"o}ngy, Mikl{\'o}s and Ceran, Yasin and Niethammer, Marc and Kapur, Tina and
+               Aylward, Stephen and Fichtinger, Gabor and Min, Zhe and Rusu, Mirabela},
+  booktitle = {Advances in Simplifying Medical Ultrasound (ASMUS), MICCAI Workshop},
+  year      = {2026}
+}
+```
