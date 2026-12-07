@@ -107,7 +107,6 @@ Mean TRE in mm:
 | --- | --- | --- |
 | All 54 | 6.85 | 7.28 |
 | 53, without 510R | 5.98 | 5.93 |
-| Test (6) | 5.24 | 4.66 |
 
 - Run time is about 5 s per case.
 - 510R is still flipped. Its wrong and right poses both point the beam in common directions, so it is

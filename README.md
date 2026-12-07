@@ -121,12 +121,11 @@ out/dataset.json
 ## Kidney results (TRUSTED, latest version: robust + A-ICP)
 
 Mean TRE in mm after global registration, 54 cases. "3 landmarks" is the paper subset (lateral cortical
-border, superior pole, inferior pole). Test is 206L, 258R, 348L, 371R, 641R and 721L.
+border, superior pole, inferior pole).
 
 | Cases | 7 landmarks | 3 landmarks |
 | --- | --- | --- |
 | All 54 | 6.85 | 7.28 |
 | 53, without 510R (still flipped) | 5.98 | 5.93 |
-| Test (6) | 5.24 | 4.66 |
 
 The run takes about 5 s per case. Details are in [kidney/README.md](kidney/README.md).
