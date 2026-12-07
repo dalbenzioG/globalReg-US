@@ -145,7 +145,7 @@ If you use this code, please cite our ASMUS paper:
   title     = {Global to Local Registration: Transferring Pretrained Registration Models to {CT/MR}--Ultrasound via Anatomical Supervision},
   author    = {d'Albenzio, Gabriella and Liu, Mengting and Ma, Shixing and Yang, Chunna and Wei, Yuhao and
                Vasu, Shrisharanyan and Vijesh, Aniketh and Ma, Xihan and Taylor, Zachary P. and Pias, Tanmoy Sarkar and
-               Demir, Ba{\c{s}}ar and Gy{\"o}ngy, Mikl{'o}s and Ceran, Yasin and Niethammer, Marc and Kapur, Tina and
+               Demir, Ba{\c{s}}ar and Gy{\"o}ngy, Mikl{\'o}s and Ceran, Yasin and Niethammer, Marc and Kapur, Tina and
                Aylward, Stephen and Fichtinger, Gabor and Min, Zhe and Rusu, Mirabela},
   booktitle = {Advances in Simplifying Medical Ultrasound (ASMUS), MICCAI Workshop},
   year      = {2026}
