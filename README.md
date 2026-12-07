@@ -1,7 +1,7 @@
 # Initial Registration
 
-This repository is the initial (global) registration step of our ASMUS paper on global-to-local
-registration. If you use it, please cite that paper (see [Citation](#citation)).
+This repository is the initial (global) registration step of our ASMUS paper, *Global to Local
+Registration: Transferring Pretrained Registration Models to CT/MR–Ultrasound via Anatomical Supervision*. If you use it, please cite that paper (see [Citation](#citation)).
 
 Global (initial) registration of organ segmentations between two modalities, e.g. CT -> US for the
 kidney and MR -> TRUS for the prostate. The result is the starting point for deformable registration
@@ -137,11 +137,17 @@ The run takes about 5 s per case. Details are in [kidney/README.md](kidney/READM
 
 If you use this code, please cite our ASMUS paper:
 
+> G. d'Albenzio et al., "Global to Local Registration: Transferring Pretrained Registration Models to
+> CT/MR–Ultrasound via Anatomical Supervision", ASMUS (MICCAI Workshop), 2026.
+
 ```bibtex
-@inproceedings{TODO_ASMUS_global_to_local,
-  title     = {TODO: paper title},
-  author    = {TODO: authors},
-  booktitle = {TODO: ASMUS proceedings},
-  year      = {TODO}
+@inproceedings{dAlbenzio2026GlobalToLocal,
+  title     = {Global to Local Registration: Transferring Pretrained Registration Models to {CT/MR}--Ultrasound via Anatomical Supervision},
+  author    = {d'Albenzio, Gabriella and Liu, Mengting and Ma, Shixing and Yang, Chunna and Wei, Yuhao and
+               Vasu, Shrisharanyan and Vijesh, Aniketh and Ma, Xihan and Taylor, Zachary P. and Pias, Tanmoy Sarkar and
+               Demir, Ba{\c{s}}ar and Gy{\"o}ngy, Mikl{'o}s and Ceran, Yasin and Niethammer, Marc and Kapur, Tina and
+               Aylward, Stephen and Fichtinger, Gabor and Min, Zhe and Rusu, Mirabela},
+  booktitle = {Advances in Simplifying Medical Ultrasound (ASMUS), MICCAI Workshop},
+  year      = {2026}
 }
 ```
