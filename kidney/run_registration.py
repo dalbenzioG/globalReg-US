@@ -96,8 +96,12 @@ def register_case(case, parameters, use_field_of_view):
     return register_masks(ct_mask, ct_ijk_to_ras, us_mask, us_ijk_to_ras, parameters, None, field_of_view)
 
 
-def write_case(case, result, parameters, out_dir, resample=True):
-    """Write transform, landmarks, resampled images and report; return the summary row."""
+def write_case(case, result, parameters, out_dir, resample=True, tre_landmarks=()):
+    """Write transform, landmarks, resampled images and report; return the summary row.
+
+    tre_landmarks: 1-based landmark numbers for an extra TRE on a subset (e.g. 3 4 5 = lateral
+    cortical border, superior pole, inferior pole), reported as tre_subset_*.
+    """
     ct_to_us = result.transform
     write_slicer_transform(out_dir / f"{case.case_id}_CT_to_US.tfm", ct_to_us)
     row = {"case": case.case_id, "side": case.side, "selected": result.selected.name,
@@ -121,6 +125,12 @@ def write_case(case, result, parameters, out_dir, resample=True):
                        rigid_floor_mm=round(float(floor.mean()), 3))
             report["tre_mm"] = errors.tolist()
             report["landmark_rigid_floor_mm"] = float(floor.mean())
+            if tre_landmarks:
+                subset = [i - 1 for i in tre_landmarks]
+                row.update(tre_subset_mean_mm=round(float(errors[subset].mean()), 3),
+                           tre_subset_max_mm=round(float(errors[subset].max()), 3),
+                           rigid_floor_subset_mm=round(float(floor[subset].mean()), 3))
+                report["tre_subset_landmarks"] = list(tre_landmarks)
 
     if resample:
         if case.ct_image.is_file() and case.us_image.is_file():
@@ -217,6 +227,9 @@ def main(argv=None):
     parser.add_argument("--no-resample", action="store_true", help="Only write transforms and landmarks")
     parser.add_argument("--split", type=Path,
                         help="JSON file {\"train\": [...], \"test\": [...]} of case ids; TRE is summarized per split")
+    parser.add_argument("--tre-landmarks", type=int, nargs="*", default=[3, 4, 5],
+                        help="1-based landmark numbers for an additional subset TRE (default: 3 4 5 = lateral "
+                             "cortical border, superior pole, inferior pole); pass no numbers to skip")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -248,7 +261,8 @@ def main(argv=None):
         positions = json.loads(args.probe_positions.read_text(encoding="utf-8")) if args.probe_positions else {}
         results, examples, mode = choose_priors(cases, results, mode, prior_settings, args.prior_file, positions)
         rows = []
-        jobs = [(c, r, parameters, args.out_dir, not args.no_resample) for c, r in zip(cases, results)]
+        jobs = [(c, r, parameters, args.out_dir, not args.no_resample, tuple(args.tre_landmarks))
+                for c, r in zip(cases, results)]
         for case, row in zip(cases, executor.map(_write_job, jobs)):
             if isinstance(row, Exception):
                 failed.append((case, row))
@@ -279,11 +293,11 @@ def main(argv=None):
         "parameters": parameters.to_dict()}), indent=2), encoding="utf-8")
 
     for name in ["all", *split]:
-        errors = np.array([r["tre_mean_mm"] for r in rows
-                           if "tre_mean_mm" in r and (name == "all" or r["split"] == name)])
-        if len(errors):
-            logger.info("TRE (%s) mean %.2f mm, median %.2f mm, >10 mm: %d, >20 mm: %d (n=%d)", name,
-                        errors.mean(), np.median(errors), (errors > 10).sum(), (errors > 20).sum(), len(errors))
+        for column, label in [("tre_mean_mm", "all landmarks"), ("tre_subset_mean_mm", f"landmarks {args.tre_landmarks}")]:
+            errors = np.array([r[column] for r in rows if column in r and (name == "all" or r["split"] == name)])
+            if len(errors):
+                logger.info("TRE (%s, %s) mean %.2f mm, median %.2f mm, >10 mm: %d, >20 mm: %d (n=%d)", name, label,
+                            errors.mean(), np.median(errors), (errors > 10).sum(), (errors > 20).sum(), len(errors))
     if failed:
         logger.error("Failed cases: %s", [c.case_id for c, _ in failed])
     return 1 if failed else 0

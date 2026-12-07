@@ -21,6 +21,8 @@ from globalreg.landmarks import target_registration_errors
 
 from .trusted import find_cases
 
+PAPER_LANDMARKS = (3, 4, 5)  # lateral cortical border, superior pole, inferior pole (1-based)
+
 
 def run_legacy_case(case):
     from pca_icp.pipeline import register_nii_segmentations
@@ -31,8 +33,10 @@ def run_legacy_case(case):
     seconds = time.perf_counter() - start
     errors = target_registration_errors(result.final_matrix, read_landmarks_txt(case.ct_landmarks),
                                         read_landmarks_txt(case.us_landmarks))
+    subset = [i - 1 for i in PAPER_LANDMARKS]
     return {"case": case.case_id, "side": case.side, "selected": result.best_candidate_name,
             "tre_mean_mm": round(float(errors.mean()), 3), "tre_max_mm": round(float(errors.max()), 3),
+            "tre_subset_mean_mm": round(float(errors[subset].mean()), 3),
             "seconds": round(seconds, 2), "transform": json.dumps(result.final_matrix.round(6).tolist())}
 
 

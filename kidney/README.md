@@ -73,7 +73,18 @@ TRE in mm after global alignment, mean over the 7 landmarks of each case.
 | `globalreg` + learned from landmarks, leave-one-out | 8.0 | 7.0 | 7 | 1 | 3.5 |
 | Rigid fit to the landmarks (lower bound) | 4.5 | 4.2 | 0 | 0 | |
 
-Without 510R (53 cases): original 10.1 / 6.9 mm with 3 cases > 20 mm, new 7.2 /
+On the landmark subset used in the paper (landmarks 3, 4, 5: lateral cortical
+border, superior pole, inferior pole; `--tre-landmarks`, reported as
+`tre_subset_*` in `summary.csv`), 53 cases without 510R:
+
+| Method | Mean | Median | > 10 mm | > 20 mm |
+| --- | --- | --- | --- | --- |
+| Original `pca_icp` | 11.9 | 7.2 | 10 | 3 |
+| `globalreg`, shape only | 16.8 | 7.7 | 14 | 7 |
+| `globalreg` + rule / self-learned / leave-one-out | 7.6 | 7.1 | 9 | 0 |
+| Rigid fit to all 7 landmarks, evaluated on 3, 4, 5 | 4.7 | 3.8 | 3 | 0 |
+
+Without 510R (53 cases, all 7 landmarks): original 10.1 / 6.9 mm with 3 cases > 20 mm, new 7.2 /
 7.0 mm with none. The shape was ambiguous in 19 of 54 cases. 510R is still
 flipped: the wrong pose points the beam laterally and the right one
 posterolaterally, both common in this dataset, so no beam-direction prior can
