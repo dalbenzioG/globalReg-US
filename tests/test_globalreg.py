@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from globalreg import RegistrationParameters, register_masks
-from globalreg.icp import trimmed_point_to_plane_icp
+from globalreg.icp import symmetric_point_to_point_icp, trimmed_point_to_plane_icp
 from globalreg.io import read_slicer_transform, write_markups_json, write_slicer_transform
 from globalreg.landmarks import rigid_fit, target_registration_errors
 from globalreg.priors import AxisDirectionPrior, LearnedDirectionPrior, MinimumRotationPrior, prior_from_dict
@@ -82,6 +82,17 @@ class SurfaceAndIcpTests(unittest.TestCase):
                                             inlier_fraction=1.0)
         errors = target_registration_errors(result.transform, moving_points, surface.points)
         self.assertLess(errors.mean(), 0.1)
+
+    def test_symmetric_icp_recovers_small_offset(self):
+        surface = surface_from_mask(organ_mask(), grid(), max_points=3000)
+        truth = make_transform(rotation_about_axis([0.3, 1, 0.2], np.radians(5)), [2.0, -1.0, 1.0])
+        moving_points = apply_transform(invert_rigid(truth), surface.points)
+        result = symmetric_point_to_point_icp(moving_points, surface.points, np.eye(4), max_iterations=100)
+        self.assertTrue(is_rigid(result.transform))
+        # Point-to-point ICP converges slowly on smooth surfaces; it is only used as a final polish.
+        before = target_registration_errors(np.eye(4), moving_points, surface.points).mean()
+        after = target_registration_errors(result.transform, moving_points, surface.points).mean()
+        self.assertLess(after, 0.5 * before)
 
 
 class RegistrationTests(unittest.TestCase):

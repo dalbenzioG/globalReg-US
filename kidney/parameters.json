@@ -11,6 +11,7 @@
     "icp_tolerance": 0.0001,
     "cost_inlier_fraction": 0.9,
     "final_inlier_fraction": 1.0,
+    "final_symmetric_iterations": 60,
     "tie_tolerance": 0.05,
     "same_pose_degrees": 5.0,
     "same_pose_mm": 3.0,

@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .cost import SymmetricSurfaceDistance
-from .icp import trimmed_point_to_plane_icp
+from .icp import symmetric_point_to_point_icp, trimmed_point_to_plane_icp
 from .pca import candidate_rotations, principal_axes
 from .surface import surface_from_mask
 from .transforms import invert_rigid, make_transform, pose_difference, rotation_angle_deg
@@ -43,6 +43,9 @@ class RegistrationParameters:
     """If > 0, each distinct pose gets a last ICP pass keeping this fraction of points (1.0 = all).
     Trimming makes the pose choice robust to partial overlap, but lets a near-symmetric organ
     rotate a few degrees; the final pass removes that bias. Pose choice still uses the trimmed cost."""
+    final_symmetric_iterations: int = 0
+    """If > 0, after the final pass, symmetric point-to-point ICP (closest points both ways, all
+    points) for at most this many iterations. Reduces the roll of near-symmetric organs."""
     tie_tolerance: float = 0.05
     """Poses whose cost is within this fraction of the best are considered tied; the prior decides."""
     same_pose_degrees: float = 5.0
@@ -208,6 +211,11 @@ def register_surfaces(moving, fixed, parameters=None, prior=None, field_of_view=
                 moving.points[::icp_stride], fixed.points, fixed.normals, pose.transform, fixed_tree=fixed_tree,
                 field_of_view=field_of_view, max_iterations=parameters.icp_max_iterations,
                 inlier_fraction=parameters.final_inlier_fraction, tolerance=parameters.icp_tolerance).transform
+    if parameters.final_symmetric_iterations > 0:
+        for pose in distinct:
+            pose.final_transform = symmetric_point_to_point_icp(
+                moving.points, fixed.points, pose.output_transform,
+                max_iterations=parameters.final_symmetric_iterations, tolerance=parameters.icp_tolerance).transform
 
     # 5. Select: among poses tied on cost, the prior decides.
     selected, tied = _select(distinct, prior, parameters.tie_tolerance, parameters.prior_min_angle_degrees)

@@ -24,6 +24,9 @@ data layout.
    ICP pass on (almost) all points. Trimming makes the choice between poses
    robust, but lets a near-symmetric organ slide 3-15 degrees; the untrimmed
    pass removes that bias (kidney: mean TRE 8.5 -> 8.0 mm, median 7.5 -> 7.0 mm).
+   `final_symmetric_iterations` then adds symmetric point-to-point ICP
+   (closest points both ways, all points), which reduces the residual roll of a
+   near-symmetric organ about its long axis (kidney: 8.0 -> 7.8 mm).
 6. **Diagnostics.** `tied_poses` (> 1 means the shape alone was ambiguous) and
    `cost_margin` are reported so near-ties can be reviewed.
 

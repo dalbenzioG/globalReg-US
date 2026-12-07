@@ -60,33 +60,32 @@ sides by mirroring right kidneys (x -> -x).
 `trusted_probe_directions.json` holds the 54 TRUSTED directions (from landmarks)
 for `--prior learned` on a new dataset.
 
-## Results (54 cases, 2026-12-04)
+## Results (54 cases, 2026-12-07)
 
-TRE in mm after global alignment, mean over the 7 landmarks of each case.
+TRE in mm (mean, median in brackets) after global alignment. "7" = all 7
+landmarks; "3" = the paper's subset (landmark 3 lateral cortical border, 4
+superior pole, 5 inferior pole; `--tre-landmarks`, `tre_subset_*` in
+`summary.csv`). Test = 206L, 258R, 348L, 371R, 641R, 721L (reporting only; the
+method is not trained).
 
-| Method | Mean | Median | > 10 mm | > 20 mm | s / case |
-| --- | --- | --- | --- | --- | --- |
-| Original `pca_icp` | 10.9 | 6.9 | 8 | 4 | 38.5 |
-| `globalreg`, shape only (`--prior none`) | 14.2 | 7.4 | 15 | 8 | 3.5 |
-| `globalreg` + rule (default) | 8.0 | 7.0 | 7 | 1 | 3.5 |
-| `globalreg` + self-learned | 8.0 | 7.0 | 7 | 1 | 3.5 |
-| `globalreg` + learned from landmarks, leave-one-out | 8.0 | 7.0 | 7 | 1 | 3.5 |
-| Rigid fit to the landmarks (lower bound) | 4.5 | 4.2 | 0 | 0 | |
-
-On the landmark subset used in the paper (landmarks 3, 4, 5: lateral cortical
-border, superior pole, inferior pole; `--tre-landmarks`, reported as
-`tre_subset_*` in `summary.csv`), 53 cases without 510R:
-
-| Method | Mean | Median | > 10 mm | > 20 mm |
+| Cases | Landmarks | Original `pca_icp` | `globalreg` | Rigid fit to landmarks (lower bound) |
 | --- | --- | --- | --- | --- |
-| Original `pca_icp` | 11.9 | 7.2 | 10 | 3 |
-| `globalreg`, shape only | 16.8 | 7.7 | 14 | 7 |
-| `globalreg` + rule / self-learned / leave-one-out | 7.6 | 7.1 | 9 | 0 |
-| Rigid fit to all 7 landmarks, evaluated on 3, 4, 5 | 4.7 | 3.8 | 3 | 0 |
+| All 54 | 7 | 10.89 (6.91) | 7.82 (6.97) | 4.48 (4.16) |
+| All 54 | 3 | 13.10 (7.28) | 8.63 (7.12) | 4.76 (3.87) |
+| 53 without 510R | 7 | 10.12 (6.88) | 6.99 (6.97) | 4.44 (4.16) |
+| 53 without 510R | 3 | 11.89 (7.16) | 7.34 (7.11) | 4.70 (3.80) |
+| Test 6 | 7 | 16.81 (6.33) | 6.36 (6.34) | 4.21 (4.22) |
+| Test 6 | 3 | 20.93 (6.68) | 6.72 (6.65) | 4.60 (4.76) |
 
-Without 510R (53 cases, all 7 landmarks): original 10.1 / 6.9 mm with 3 cases > 20 mm, new 7.2 /
-7.0 mm with none. The shape was ambiguous in 19 of 54 cases. 510R is still
-flipped: the wrong pose points the beam laterally and the right one
-posterolaterally, both common in this dataset, so no beam-direction prior can
-choose; it is reported with `ambiguous = True`. Reproduce the original-method
-row with `python -m kidney.benchmark_legacy --data-root ... --out-dir ...`.
+Cases above 20 mm: original 4, `globalreg` 1 (510R). About 6 s per case
+(original 33-38 s). The prior modes (`rule`, `self`, `leave-one-out`) give the
+same poses on TRUSTED; `--prior none` flips 8 kidneys.
+
+The shape was ambiguous in 19 of 54 cases. 510R is still flipped: the wrong
+pose points the beam laterally and the right one posterolaterally, both common
+in this dataset, so no beam-direction prior can choose; it is reported with
+`ambiguous = True`. The remaining errors of the other cases are mostly a 10-30
+degree roll about the kidney's long axis; at the landmark-based pose the CT and
+US masks fit worse than at the estimated one, so the masks alone cannot remove
+it. Reproduce the original-method column with
+`python -m kidney.benchmark_legacy --data-root ... --out-dir ...`.
