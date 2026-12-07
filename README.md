@@ -1,5 +1,8 @@
 # Initial Registration
 
+This repository is the initial (global) registration step of our ASMUS paper on global-to-local
+registration. If you use it, please cite that paper (see [Citation](#citation)).
+
 Global (initial) registration of organ segmentations between two modalities, e.g. CT -> US for the
 kidney and MR -> TRUS for the prostate. The result is the starting point for deformable registration
 (for example [multiReg-MONAI](https://github.com/dalbenzioG/multiReg-MONAI) or uniGradICON).
@@ -93,8 +96,8 @@ out/dataset.json
 - Files share the case name in every folder, so pairing by sorted filename works.
 - multiReg-MONAI pads or crops each volume to `--img-size` (default 128) around its centre. Check that
   the organ and its landmarks survive the crop. For the kidney, use one of these:
-  - the 1.25 mm, 176³ export with `--img-size 192` (176 is padded to 192);
-  - the native 0.625 mm, 350³ export with `--img-size 352`.
+  - the 1.25 mm, 176Â³ export with `--img-size 192` (176 is padded to 192);
+  - the native 0.625 mm, 350Â³ export with `--img-size 352`.
 
 ## Using another dataset (e.g. carotid)
 
@@ -129,3 +132,16 @@ border, superior pole, inferior pole).
 | 53, without 510R (still flipped) | 5.98 | 5.93 |
 
 The run takes about 5 s per case. Details are in [kidney/README.md](kidney/README.md).
+
+## Citation
+
+If you use this code, please cite our ASMUS paper:
+
+```bibtex
+@inproceedings{TODO_ASMUS_global_to_local,
+  title     = {TODO: paper title},
+  author    = {TODO: authors},
+  booktitle = {TODO: ASMUS proceedings},
+  year      = {TODO}
+}
+```
